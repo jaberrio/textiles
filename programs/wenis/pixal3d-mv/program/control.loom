@@ -1,0 +1,198 @@
+// Pixal3D Multi-View (wenis/pixal3d-mv) mesh ABI v2 control program.
+type.decl import("hal", "buffer") @HalBuffer
+
+func.decl import("input") @require(%condition: i32, %diagnostic: buffer)
+func.decl import("prepare") @stage(%root: buffer, %tag: i64) -> (i32)
+func.decl import("prepare") @config_i64(%stage: i32, %key: buffer, %value: i64)
+func.decl import("prepare") @workspace_limit(%stage: i32, %byte_length: i64)
+func.decl import("runner") @execute_4(%stage: i32, %request: ptr<@HalBuffer>, %input_rgba: ptr<@HalBuffer>, %output_ovoxel: ptr<@HalBuffer>, %workspace: ptr<@HalBuffer>) -> (i64)
+func.decl import("runner") @feedback(%slot: i32, %source: ptr<@HalBuffer>, %offset: i64, %length: i64) -> (i64)
+
+func.def public @prepare_request_mesh_mv(%state: buffer, %resolution: i64, %steps: i64, %seed: i64, %fov_deg_bits: i64, %flags: i64, %view_count: i64, %view_meta: buffer) -> (buffer, i64, i64) {
+  %origin = index.constant 0 : offset
+  %sv = buffer.view %state[%origin] : buffer -> view<4xi64>
+  %def_rm = view.load %sv[0] : view<4xi64> -> i64
+  %def_steps = view.load %sv[1] : view<4xi64> -> i64
+
+  %zero64 = scalar.constant 0 : i64
+  %one64 = scalar.constant 1 : i64
+  %c8_64 = scalar.constant 8 : i64
+  %c512 = scalar.constant 512 : i64
+  %c1024 = scalar.constant 1024 : i64
+  %c50 = scalar.constant 50 : i64
+  %c64 = scalar.constant 64 : i64
+
+  %is_def_res = scalar.cmpi eq, %resolution, %zero64 : i64
+  %def_rm_b = scalar.cmpi ne, %def_rm, %zero64 : i64
+  %def_res = scf.select %def_rm_b, %c1024, %c512 : i64
+  %eff_res = scf.select %is_def_res, %def_res, %resolution : i64
+  %is_512 = scalar.cmpi eq, %eff_res, %c512 : i64
+  %is_1024 = scalar.cmpi eq, %eff_res, %c1024 : i64
+  %res_ok = scalar.ori %is_512, %is_1024 : i1
+
+  %is_def_s = scalar.cmpi eq, %steps, %zero64 : i64
+  %eff_steps = scf.select %is_def_s, %def_steps, %steps : i64
+  %s_ge = scalar.cmpi sge, %eff_steps, %one64 : i64
+  %s_le = scalar.cmpi sle, %eff_steps, %c50 : i64
+  %s_ok = scalar.andi %s_ge, %s_le : i1
+
+  %v_ge = scalar.cmpi sge, %view_count, %one64 : i64
+  %v_le = scalar.cmpi sle, %view_count, %c8_64 : i64
+  %v_ok = scalar.andi %v_ge, %v_le : i1
+
+  %ok0 = scalar.andi %res_ok, %s_ok : i1
+  %ok = scalar.andi %ok0, %v_ok : i1
+  %ok32 = scalar.extui %ok : i1 to i32
+  %err = buffer.constant utf8("wenis/pixal3d-mv requires resolution in {512, 1024}, steps in 1..50, and 1..8 views") : buffer
+  func.call @require(%ok32, %err) : (i32, buffer)
+
+  %res_mode = scf.select %is_1024, %one64, %zero64 : i64
+  %mf512 = scalar.constant 4194304 : i64
+  %mf1024 = scalar.constant 16777216 : i64
+  %max_fine = scf.select %is_1024, %mf1024, %mf512 : i64
+  %out_data = scalar.muli %max_fine, %c64 : i64
+  %out_bytes = scalar.addi %c64, %out_data : i64
+
+  // Fixed 1600-byte payload: 64-byte header (8xi64) + 8 * 192-byte view_meta slots (192xi64).
+  %plen = index.constant 1600 : offset
+  %payload = buffer.alloca<private> align(16) %plen : buffer
+  %pv = buffer.view %payload[%origin] : buffer -> view<200xi64>
+  %c0_idx = index.constant 0 : index
+  %c1_idx = index.constant 1 : index
+  %c8_idx = index.constant 8 : index
+  %c24_idx = index.constant 24 : index
+  %c200_idx = index.constant 200 : index
+
+  scf.for %zi = [%c0_idx to %c200_idx step %c1_idx] {
+    %zia = index.assume %zi [ge(%zi, 0), lt(%zi, 200)] : index
+    view.store %zero64, %pv[%zia] : i64, view<200xi64>
+  }
+
+  // Copy view_count * 24 i64 words from view_meta into payload[8..200], and compute birefnet_mask.
+  %vc_b = scalar.assume %view_count [range(%view_count, 1, 8)] : i64
+  %vc_idx = index.cast %vc_b : i64 to index
+  %n_words = index.mul %vc_idx, %c24_idx : index
+  %vm_i64 = buffer.view %view_meta[%origin] : buffer -> view<[%n_words]xi64>
+
+  scf.for %wi = [%c0_idx to %n_words step %c1_idx] {
+    %wia = index.assume %wi [ge(%wi, 0), lt(%wi, %n_words)] : index
+    %dst_i = index.add %c8_idx, %wia : index
+    %dst_a = index.assume %dst_i [ge(%dst_i, 8), lt(%dst_i, 200)] : index
+    %wval = view.load %vm_i64[%wia] : view<[%n_words]xi64> -> i64
+    view.store %wval, %pv[%dst_a] : i64, view<200xi64>
+  }
+
+  // Compute 8-bit birefnet_mask: bit v is 1 iff view v does NOT have SKIP_BIREFNET (bit 0 of view_flags at word 3).
+  %c3_idx = index.constant 3 : index
+  %birefnet_mask = scf.for %vi = [%c0_idx to %vc_idx step %c1_idx](%acc = %zero64 : i64) -> (i64) {
+    %via = index.assume %vi [ge(%vi, 0), lt(%vi, %vc_idx)] : index
+    %base_w = index.mul %via, %c24_idx : index
+    %flg_w = index.add %base_w, %c3_idx : index
+    %flg_wa = index.assume %flg_w [ge(%flg_w, 0), lt(%flg_w, %n_words)] : index
+    %w3 = view.load %vm_i64[%flg_wa] : view<[%n_words]xi64> -> i64
+    %skip_bit = scalar.andi %w3, %one64 : i64
+    %needs_bf = scalar.cmpi eq, %skip_bit, %zero64 : i64
+    %v64 = index.cast %via : index to i64
+    %bit_v = scalar.shli %one64, %v64 : i64
+    %acc_or = scalar.ori %acc, %bit_v : i64
+    %next_acc = scf.select %needs_bf, %acc_or, %acc : i64
+    scf.yield %next_acc : i64
+  }
+
+  view.store %seed, %pv[0] : i64, view<200xi64>
+  view.store %res_mode, %pv[1] : i64, view<200xi64>
+  view.store %eff_steps, %pv[2] : i64, view<200xi64>
+  view.store %view_count, %pv[3] : i64, view<200xi64>
+  view.store %birefnet_mask, %pv[4] : i64, view<200xi64>
+  view.store %flags, %pv[5] : i64, view<200xi64>
+  view.store %max_fine, %pv[6] : i64, view<200xi64>
+  view.store %zero64, %pv[7] : i64, view<200xi64>
+
+  %sh24 = scalar.constant 24 : i64
+  %sh16 = scalar.constant 16 : i64
+  %sh8 = scalar.constant 8 : i64
+  %k0 = scalar.shli %res_mode, %sh24 : i64
+  %k1 = scalar.shli %eff_steps, %sh16 : i64
+  %k2 = scalar.shli %view_count, %sh8 : i64
+  %t0 = scalar.ori %k0, %k1 : i64
+  %t1 = scalar.ori %t0, %k2 : i64
+  %tag = scalar.ori %t1, %birefnet_mask : i64
+  func.return %payload, %out_bytes, %tag : buffer, i64, i64
+}
+
+func.def public @prepare_batch_mesh_mv(%state: buffer, %tags: buffer, %ranges: buffer, %payload: buffer) -> (i32, buffer) {
+  %origin = index.constant 0 : offset
+  %rv = buffer.view %ranges[%origin] : buffer -> view<1x2xi64>
+  %first = view.load %rv[0, 0] : view<1x2xi64> -> i64
+  %first_b = scalar.assume %first [range(%first, 0, 9223372036854775807)] : i64
+  %req_off = index.cast %first_b : i64 to offset
+
+  %sv = buffer.view %state[%origin] : buffer -> view<4xi64>
+  %cold_rm = view.load %sv[0] : view<4xi64> -> i64
+  %cold_s = view.load %sv[1] : view<4xi64> -> i64
+  %cold_vc = view.load %sv[2] : view<4xi64> -> i64
+  %cold_bm = view.load %sv[3] : view<4xi64> -> i64
+
+  %pv = buffer.view %payload[%req_off] : buffer -> view<8xi64>
+  %rm = view.load %pv[1] : view<8xi64> -> i64
+  %steps = view.load %pv[2] : view<8xi64> -> i64
+  %vc = view.load %pv[3] : view<8xi64> -> i64
+  %bm = view.load %pv[4] : view<8xi64> -> i64
+
+  %m0 = scalar.cmpi eq, %rm, %cold_rm : i64
+  %m1 = scalar.cmpi eq, %steps, %cold_s : i64
+  %m2 = scalar.cmpi eq, %vc, %cold_vc : i64
+  %m3 = scalar.cmpi eq, %bm, %cold_bm : i64
+  %a0 = scalar.andi %m0, %m1 : i1
+  %a1 = scalar.andi %m2, %m3 : i1
+  %is_cold = scalar.andi %a0, %a1 : i1
+
+  %c0 = scalar.constant 0 : i32
+  %selected = scf.if %is_cold -> (i32) {
+    scf.yield %c0 : i32
+  } else {
+    %sh24 = scalar.constant 24 : i64
+    %sh16 = scalar.constant 16 : i64
+    %sh8 = scalar.constant 8 : i64
+    %k0 = scalar.shli %rm, %sh24 : i64
+    %k1 = scalar.shli %steps, %sh16 : i64
+    %k2 = scalar.shli %vc, %sh8 : i64
+    %t0 = scalar.ori %k0, %k1 : i64
+    %t1 = scalar.ori %t0, %k2 : i64
+    %tag = scalar.ori %t1, %bm : i64
+    %root = buffer.constant utf8("generate_pixal3d_mv_mesh") : buffer
+    %st = func.call @stage(%root, %tag) : (buffer, i64) -> (i32)
+    %ws_limit = scalar.constant 32212254720 : i64
+    func.call @workspace_limit(%st, %ws_limit) : (i32, i64)
+    %k_rm = buffer.constant utf8("t3d.res_mode") : buffer
+    %k_st = buffer.constant utf8("t3d.steps") : buffer
+    %k_vc = buffer.constant utf8("t3d.view_count") : buffer
+    %k_bm = buffer.constant utf8("t3d.birefnet_mask") : buffer
+    func.call @config_i64(%st, %k_rm, %rm) : (i32, buffer, i64)
+    func.call @config_i64(%st, %k_st, %steps) : (i32, buffer, i64)
+    func.call @config_i64(%st, %k_vc, %vc) : (i32, buffer, i64)
+    func.call @config_i64(%st, %k_bm, %bm) : (i32, buffer, i64)
+    scf.yield %st : i32
+  }
+  // Return the packed cohort payload directly (16-byte directory prefix + 1600-byte request),
+  // matching dit_kernels.loom (%hdr_off=16) and stage0_pixal3d_mv.loom (%o80 = 16 + 64).
+  func.return %selected, %payload : i32, buffer
+}
+
+func.def public @generate_mesh_mv(%first_part: i32, %part_count: i32, %cursor: i32, %output_bytes: i64, %request: ptr<@HalBuffer>, %input_rgba: ptr<@HalBuffer>, %output_ovoxel: ptr<@HalBuffer>, %workspace: ptr<@HalBuffer>) -> (i32) {
+  %part = scalar.addi %first_part, %cursor : i32
+  %work = func.call @execute_4(%part, %request, %input_rgba, %output_ovoxel, %workspace) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %c1 = scalar.constant 1 : i32
+  %next = scalar.addi %cursor, %c1 : i32
+  %more = scalar.cmpi slt, %next, %part_count : i32
+  %result = scf.if %more -> (i32) {
+    scf.yield %next : i32
+  } else {
+    %c0 = scalar.constant 0 : i32
+    %offset = scalar.constant 0 : i64
+    %done = func.call @feedback(%c0, %output_ovoxel, %offset, %output_bytes) : (i32, ptr<@HalBuffer>, i64, i64) -> (i64)
+    %terminal = scalar.constant -1 : i32
+    scf.yield %terminal : i32
+  }
+  func.return %result : i32
+}
