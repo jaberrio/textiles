@@ -1,0 +1,36 @@
+{
+  "before": {
+    "bounds": [
+      2400,
+      2400
+    ],
+    "fabric": 2000,
+    "power": {
+      "ppt_pl1_spl": 70,
+      "ppt_pl2_sppt": 75,
+      "ppt_pl3_fppt": 80
+    }
+  },
+  "after": {
+    "bounds": [
+      2400,
+      2400
+    ],
+    "fabric": 2000,
+    "power": {
+      "ppt_pl1_spl": 70,
+      "ppt_pl2_sppt": 75,
+      "ppt_pl3_fppt": 80
+    }
+  },
+  "active_count": 153,
+  "active_gpu_values": [
+    2400
+  ],
+  "active_fabric_values": [
+    2000
+  ],
+  "active_missing": 0,
+  "samples": 225,
+  "errors": []
+}
