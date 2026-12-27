@@ -1,0 +1,11 @@
+Quat3rnion/nemochonk (stock): 32 files from Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-Halogen-Loom@117671117a41ca96ee1f6361920d1b4fab40686e
+Start Halogen: /tmp/tmpy9tanshb/models-default/Quat3rnion/nemochonk-dflash/run.sh
+Quat3rnion/nemochonk (abliterated): 32 files from Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-abliterated-Halogen-Loom@960ca4a1b13b6c41b8eca3408b437d2405812b0b
+Start Halogen: /tmp/tmpy9tanshb/models-8/Quat3rnion/nemochonk-abliterated-dflash/run.sh
+Quat3rnion/nemochonk (abliterated): 32 files from Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-abliterated-Halogen-Loom@960ca4a1b13b6c41b8eca3408b437d2405812b0b
+Start Halogen: /tmp/tmpy9tanshb/models-16/Quat3rnion/nemochonk-abliterated-dflash/run.sh
+fixture.safetensors 2376 8896dd3c77042d0770f2813666c268c23a84bcd865e0341c20411c185ae164ce
+dflash-context.safetensors 2184 9d7f0cabfc776a029ad4fbc051fed9d4f8bb3cf2f07d757a4c983448d94b991a
+dflash-graph.safetensors 2184 8795c2ed4dbaa13395a537dde0006eafbe6177ed7f8cfab6a58d6e9f8438d366
+OK: optional package wiring, revision checks and Q4 tensor layout
+OK: 76 gfx1151 checks of W2, shortlist, history, dispatch and n-gram fallback

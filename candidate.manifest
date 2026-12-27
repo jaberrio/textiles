@@ -1,0 +1,16 @@
+{
+  "program/prepare.loom": "aa14fd131d763f6ca6ae4c947d2c0e9d1797ce6f2f9e0846088ae89d1676e65b",
+  "program/vision_control.loom": "4432f3cb7b548782328a1c0008402bf64c513fb14f43518a5ee5d7cbd808ed57",
+  "program/control.loom": "f642bee322f2ee36a6b6b9277f0029f9b941437185413a93e7cc9c8d1faa9fdc",
+  "program/vision_prepare.loom": "d798ddd14e31451a085ff8b5255ee6b67b6daffc82b864eeae11655a8fd6e6c7",
+  "program/llm.loom": "3729e2dbc89681ed70163e333702f89c289ee00333f8c73fedbefa3a3632c622",
+  "program/vision_encoder.loom": "03099dfe4e3b22f2bc56115b060ed81e735629c2dc23857d1c27e797924a5ee9",
+  "program/service.loom": "c4ce95ba0775317e8723cbb5aad545c6d073fa336d09f5ea28b2336222d01ca7",
+  "program/storage.loom": "90b1a370b2f4de9633db3489c336962d6b134addfc287f42e2036d0e54e76d52",
+  "program/vision_stages.loom": "11e36253eedbcab02506bd0c3fa48125f133a27f012e860309c845e4b91d0d74",
+  "weights.loom": "a54e6f9ee3d4b18c3fd53fb5a8175a82e69958bae7f400d499cba9852e4740f9",
+  "model.json": "945cd7907d328c6d0c4eb4d3495ec7f2afa2935ab1bf06e0facefdd4bfac3b83",
+  "tokenizer.json": "d75c5486db458a77abe5cac4a077146175407e1a931b51d4bb67ab72a07e3446",
+  "draft/dflash-context.safetensors": "151115b5c73c8f6b5979087aa3e606cb9dd01b56410e442121f36dacd47b1090",
+  "draft/dflash-graph.safetensors": "e6661c6756f689f4976efc339b4059c5ceb76e7e94a63a2a27d97f9fddd141f4"
+}

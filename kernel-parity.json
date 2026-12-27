@@ -1,0 +1,147 @@
+{
+ "check_proj_768_3072": {
+  "elements": 6144,
+  "sha256": "1c105cb7c4a3981d6c0d224155c07901647cd3298e75b1e5bf8915c4dae0cd8f",
+  "nonzero": 6144
+ },
+ "check_proj_2560_3072": {
+  "elements": 20480,
+  "sha256": "151f17dbbaba807903e27a5691491b1aee1f67c9f3854251f1011c8a8954f053",
+  "nonzero": 20480
+ },
+ "check_proj_3072_2048": {
+  "elements": 24576,
+  "sha256": "1239e8ac21f4bb0c99d693e1cafefe9cd0c84864ef4349a76956065a5dbad8df",
+  "nonzero": 24576
+ },
+ "check_proj_3072_6144": {
+  "elements": 24576,
+  "sha256": "dc4e76370685187590ff61c277b3cfd370b0534e36b262b852d895fa64d3d6b0",
+  "nonzero": 24576
+ },
+ "mix_1": {
+  "elements": 768,
+  "sha256": "767365c0e6c66bdb3ea0450094886707461aa1eb2375600b18f745fa70a5763a",
+  "nonzero": 768
+ },
+ "mix_4": {
+  "elements": 3072,
+  "sha256": "8292ac57cda10233a4b3c73cb33e1fb42cd2bd13f8627a234add4b860c3b5010",
+  "nonzero": 3072
+ },
+ "mix_8": {
+  "elements": 6144,
+  "sha256": "5e623c6d74469cf4cc6d76a7b88f1cd144f10ec793b2fb62a1281707b048d7fa",
+  "nonzero": 6144
+ },
+ "warm8_gather_1": {
+  "elements": 3072,
+  "sha256": "20501f5c9850b6a1eadc91450f27ceeafdf086d1eb92ca8e9180573598c4b75e",
+  "nonzero": 3072
+ },
+ "warm8_embed_1": {
+  "elements": 3072,
+  "sha256": "f1bca1a1216f2890ee1d2685b27f238561ee5a3d1b2d7323f5339a2661c01723",
+  "nonzero": 3072
+ },
+ "warm8_pair_norm_1": {
+  "elements": 6144,
+  "sha256": "1e1f1ca8ee932d4f617d78b969e0d2c85101e3b4447e4c3a553d205c6b0f97cf",
+  "nonzero": 6144
+ },
+ "warm8_round_norm_1": {
+  "elements": 3072,
+  "sha256": "20f176baa6b295f97510e8bf5325f6a974eefcde00bd8e23264e28694d66a724",
+  "nonzero": 3072
+ },
+ "warm8_index_1": {
+  "elements": 128,
+  "sha256": "045aaf5f41685e422be62b474bb80627fb9c195ffad38b7c02bc20ff0e7f11db",
+  "nonzero": 128
+ },
+ "warm8_gather_5": {
+  "elements": 15360,
+  "sha256": "7ac89f837a8dc7900d010b3059379f88dec0e682285ffdd50c2ac9a8b057657c",
+  "nonzero": 15360
+ },
+ "warm8_embed_5": {
+  "elements": 15360,
+  "sha256": "e9e02765fa363dd07d226a0bafa948cae5a705ee368958745498c6e477aee74d",
+  "nonzero": 15360
+ },
+ "warm8_pair_norm_5": {
+  "elements": 30720,
+  "sha256": "808d40d7140328dc51956a55ce5248267cfde48afefb89a74997e472db4019f2",
+  "nonzero": 30720
+ },
+ "warm8_round_norm_5": {
+  "elements": 15360,
+  "sha256": "e6abc58e6add234f0a89b00f984003f3acd705843bebb96f423674acda273ccd",
+  "nonzero": 15360
+ },
+ "warm8_index_5": {
+  "elements": 640,
+  "sha256": "d19bf78871f7b1fa28a6789893168bf26216dc185c1be318d5c5fda1246ce7da",
+  "nonzero": 640
+ },
+ "warm8_gather_8": {
+  "elements": 24576,
+  "sha256": "91cf263778776d5227880a37b4be20863d3e54871d72cfe81a82fd26e8381212",
+  "nonzero": 24576
+ },
+ "warm8_embed_8": {
+  "elements": 24576,
+  "sha256": "e5cd7534d83a6fb4ebfb19957db2253b09cca37074ac00dce547bc0ae10d5836",
+  "nonzero": 24576
+ },
+ "warm8_pair_norm_8": {
+  "elements": 49152,
+  "sha256": "2de47176837d0c13b098e16c7b0597538965630f1028b6103d43b4e6bdf57761",
+  "nonzero": 49152
+ },
+ "warm8_round_norm_8": {
+  "elements": 24576,
+  "sha256": "96ef176392a0e714a65c64968d8d578c9480f7350f03e52176f50445f632d9d5",
+  "nonzero": 24576
+ },
+ "warm8_index_8": {
+  "elements": 1024,
+  "sha256": "b1fdb95b5d0df34dfe6bbcdfa4dd4d6c8796282309267c884debc94b7926f6cb",
+  "nonzero": 1024
+ },
+ "W1_packed": {
+  "elements": 294912,
+  "sha256": "f7b983fad6848b5a2dca886f3ee37b64d85475a6c9a83d52aecf7599cfdc2ebe",
+  "nonzero": 268270
+ },
+ "W1_raw": {
+  "elements": 393216,
+  "sha256": "3ef50439364848d6950ac88eb2170f1ab361b649cb2de2b7a3874cf89e1c84b1",
+  "nonzero": 393216
+ },
+ "W1_prefix": {
+  "elements": 37748736,
+  "sha256": "7f7a110cf4d72c5e8b3397f9778c99c46a573dfe2246d9e3fcd559f4448257c0",
+  "nonzero": 35605313
+ },
+ "lm_head_2": {
+  "elements": 524288,
+  "sha256": "23e84724f65d3737564f1f5194500ec36bf1097b2fa8acbfb1c755cd05cb160f",
+  "nonzero": 524288
+ },
+ "lm_head_3": {
+  "elements": 786432,
+  "sha256": "95cbc2f47e9193b1e937c6380aba01b44aac278bb81550b10bec3ccef4d8ee4b",
+  "nonzero": 786432
+ },
+ "lm_head_4": {
+  "elements": 1048576,
+  "sha256": "820df1d3a437562ddf16dd71e0455b586f03fc5a0af628a43e8c6aebc5a29000",
+  "nonzero": 1048576
+ },
+ "lm_head_8": {
+  "elements": 2097152,
+  "sha256": "b11baebe4043aa5b95be0beefeb0fea3baca61a684d7095daa37fe945ad97d0b",
+  "nonzero": 2097152
+ }
+}

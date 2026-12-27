@@ -1,0 +1,260 @@
+{
+  "report": {
+    "epochs": 18,
+    "pack_hist": [
+      0,
+      0,
+      9,
+      0,
+      7,
+      1,
+      1,
+      0,
+      0
+    ],
+    "valid_rows": 57,
+    "owners": [
+      0,
+      1,
+      2,
+      6,
+      7,
+      13
+    ],
+    "compared_logits": 14942208,
+    "logit_rows_differing": 0,
+    "differing_logits": 0,
+    "token_rows_differing": 0,
+    "first_differences": []
+  },
+  "results": {
+    "0.7": [
+      {
+        "id": "chat-followup",
+        "n": 104,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "48fc181cd859f0c69a552603b7c1e5407c44d8878119b6c7a311e441b88a780f"
+      },
+      {
+        "id": "chat-clarify",
+        "n": 86,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "f32628e25b79219a3a2a46423c3bc033e94f1875ae3f48c0032482287af6d7f1"
+      },
+      {
+        "id": "code-gen-medium",
+        "n": 72,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "7f48fab3d4fd03fd292d556bff1c5deefbb823362edb0a1e6f17eb0fd94efdd4"
+      },
+      {
+        "id": "code-debug-medium",
+        "n": 70,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "270dbb58ec9ccbad2479e50e95a75a1e3ff7cd7ba3621f30fac41734dac972e2"
+      },
+      {
+        "id": "edit-refactor-medium",
+        "n": 102,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "b63085bd7627c59eb9dde41d4fdeb94bc6cd15b4608712d5e25a7ad37d670dce"
+      },
+      {
+        "id": "edit-searchreplace-short",
+        "n": 75,
+        "tokens": 108,
+        "finish": "stop",
+        "hash": "ee2280067f3e9e48ba76d6e1273f639df89d6319fdbb533261d70cdfeafd682b"
+      },
+      {
+        "id": "json-extract-short",
+        "n": 76,
+        "tokens": 112,
+        "finish": "stop",
+        "hash": "495da27fcc0e9daa728df3cbac81ab2ce3e3831de64ae2e88d8a0bbe019e4161"
+      },
+      {
+        "id": "json-schema-medium",
+        "n": 77,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "b0505349d38815abd158a94faac35a1d588b4f2a9bcc884f8783e3b37f19b372"
+      },
+      {
+        "id": "math-word-medium",
+        "n": 73,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "c78446ba596f75c383a97968a1e917d6446625843bb160f51a94632299e5bb7b"
+      },
+      {
+        "id": "math-proof-medium",
+        "n": 47,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "85b3ab278d57c3f36a5d43c809dc24229475ba3e8c6ae1e3f4761863d6bb18ae"
+      },
+      {
+        "id": "prose-story-long",
+        "n": 58,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "441b123c0cce884ffa968d8e51587f65754934141e9c27c62659b7a847e59001"
+      },
+      {
+        "id": "prose-continue-medium",
+        "n": 78,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "6741a63398104e8fe6c47aac9f02e1fcd3de37f407213c736bb0e7d8ad5788df"
+      },
+      {
+        "id": "reason-plan-medium",
+        "n": 94,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "c852364476ce7d9800cfc0c00114862821df4790bba4a1fd188bbdaa9f785a57"
+      },
+      {
+        "id": "reason-causal-medium",
+        "n": 68,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "e5f0bf3c4f5d35084febe510d6980bd875435cbabcd2ef1cdcd56c087a4b60c6"
+      },
+      {
+        "id": "summ-short-out",
+        "n": 114,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "1d96d63c5523c2a2c2e8454cf930e1cbdcea4c0b99eed86db4eb212a254b067e"
+      },
+      {
+        "id": "summ-tldr",
+        "n": 80,
+        "tokens": 120,
+        "finish": "length",
+        "hash": "6ab91b3719038123b41c34644d352051c282ef78b8f2d6bfaa190b31ff1f5855"
+      }
+    ],
+    "0.0": [
+      {
+        "id": "chat-followup",
+        "n": 104,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "8f83794d187de67abddb011c74dd91032c4bb0d30f4e94047c33d8cd039069cd"
+      },
+      {
+        "id": "chat-clarify",
+        "n": 86,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "255ecca57b3b5a02f0c097b894a8ee0b2f0d3a087b87727fe4fadf6131d3c9b9"
+      },
+      {
+        "id": "code-gen-medium",
+        "n": 72,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "41b456e06c3f75530b0db6a65b8c06a59599af0cc8193c8adb3f9b90e5a2942b"
+      },
+      {
+        "id": "code-debug-medium",
+        "n": 70,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "3d975f110e1b875289b717e73ee44931335d9702c07b24a42f664c4478e264d1"
+      },
+      {
+        "id": "edit-refactor-medium",
+        "n": 102,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "7a04fbe148cbda9adf61e656d4158ae2fe3289714853b047ccbdc395ad73be5f"
+      },
+      {
+        "id": "edit-searchreplace-short",
+        "n": 75,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "5cbd8fe496f994422ede62ea6124723f692a017bac042cd48bcc67b3b38e9ebf"
+      },
+      {
+        "id": "json-extract-short",
+        "n": 76,
+        "tokens": 118,
+        "finish": "stop",
+        "hash": "fefde74d9b77020f4d6b0ca9fd2b0b9971381da748f8e5d8473a097c3424251f"
+      },
+      {
+        "id": "json-schema-medium",
+        "n": 77,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "a4a9f0096e638d6eee71cc881d3b1dd2792406fca424ef6c40f8461253181db1"
+      },
+      {
+        "id": "math-word-medium",
+        "n": 73,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "b9e549320ce2fceea97abac8097fe9196f95774ee8ced1cfa8588d3f657873bd"
+      },
+      {
+        "id": "math-proof-medium",
+        "n": 47,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "be3c8a2d4e4919845ee536cbdccf4df98ff6cbc53a77c5d17c75f62873f0e814"
+      },
+      {
+        "id": "prose-story-long",
+        "n": 58,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "ca6fe41900b70908d050e8b48c536426bfeb0c011a984f6aaf4f847dcd5503e9"
+      },
+      {
+        "id": "prose-continue-medium",
+        "n": 78,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "8020b655a1ab79e8d71b9ab9cc8d9b66d2d8a39ed7b1adda3885337331711e71"
+      },
+      {
+        "id": "reason-plan-medium",
+        "n": 94,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "9c02787d105e3da653f1441b9f42ba3838ce5f94e8953b192ffe87264fd1aae8"
+      },
+      {
+        "id": "reason-causal-medium",
+        "n": 68,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "695ccfbeffbdc48b20a4e796e18e531e7f7d3ee024630afcaa34e288130d4058"
+      },
+      {
+        "id": "summ-short-out",
+        "n": 114,
+        "tokens": 128,
+        "finish": "length",
+        "hash": "b3af36638b3229089d97b3b734d014748e2031a890443410cb278a980dcfcf6c"
+      },
+      {
+        "id": "summ-tldr",
+        "n": 80,
+        "tokens": 120,
+        "finish": "length",
+        "hash": "6ea5258afc433f55e9348e644b80343973f433caa94c325f436784750402dc84"
+      }
+    ]
+  }
+}

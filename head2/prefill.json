@@ -1,0 +1,61 @@
+{
+ "calibration": {
+  "id": "warm",
+  "request": "aa64b217cbc8c126b3ea291a33485a33aff9bded03b1eb9cdfda8a4dcc124b2d",
+  "visible": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "reasoning": "60e427f12d0037998758236d68ceeb118a2cc9a1c1cd150dd457184005ab1d5a",
+  "n": 40,
+  "cached": 0,
+  "tokens": 48,
+  "decode": 123.34603173636523,
+  "pp": 183.4687652389639,
+  "ttft": 218.02076199674048,
+  "ok": true,
+  "finish": "length"
+ },
+ "overhead": 15,
+ "contexts": [
+  {
+   "id": "32k_0",
+   "request": "486c0fb1929c8cdc9a5e7537f4f217373ef8990ae2862e97d0ac8ce7025a87ee",
+   "visible": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "reasoning": "8e58f5fd90f3eb9d9c127d457aaf4c34e981d7096ec540467f584f23205c152f",
+   "n": 32768,
+   "cached": 0,
+   "tokens": 192,
+   "decode": 94.61446396585308,
+   "pp": 2197.6444234120004,
+   "ttft": 14910.510385991074,
+   "ok": true,
+   "finish": "length"
+  },
+  {
+   "id": "32k_1",
+   "request": "032fb7efe8b1f2751831aa440862a248b06325db437152a58f08fcf0d1dec68f",
+   "visible": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "reasoning": "3cfd9bd3a290e3d9dcb2ee3416645247a235247bf78de527c5f8b0aaf254b430",
+   "n": 32768,
+   "cached": 0,
+   "tokens": 192,
+   "decode": 95.65039920503445,
+   "pp": 2203.594547809831,
+   "ttft": 14870.249172003241,
+   "ok": true,
+   "finish": "length"
+  },
+  {
+   "id": "32k_2",
+   "request": "270810b936d608e65b5e14423b169f7874880f76c40378eda6c7d59f766116ea",
+   "visible": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "reasoning": "dd7ceeedc61c0e3d4d5fbad7a046ac42f4f28ec5ee0d6dea330e05a9e74a83e5",
+   "n": 32768,
+   "cached": 0,
+   "tokens": 192,
+   "decode": 96.71557100762341,
+   "pp": 2196.4184556787045,
+   "ttft": 14918.832936993567,
+   "ok": true,
+   "finish": "length"
+  }
+ ]
+}
