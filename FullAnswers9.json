@@ -1,0 +1,99 @@
+{
+  "records": {
+    "S": {
+      "prefix_matches": 6,
+      "tokens": [
+        3002,
+        3502,
+        1999
+      ],
+      "visible_chars": [
+        5961,
+        7936,
+        6260
+      ],
+      "numbered_lines": [
+        100,
+        100,
+        96
+      ],
+      "finish": [
+        "stop",
+        "stop",
+        "stop"
+      ]
+    },
+    "A": {
+      "prefix_matches": 5,
+      "tokens": [
+        2718,
+        2008,
+        1989
+      ],
+      "visible_chars": [
+        6225,
+        6341,
+        6389
+      ],
+      "numbered_lines": [
+        100,
+        100,
+        100
+      ],
+      "finish": [
+        "stop",
+        "stop",
+        "stop"
+      ]
+    },
+    "B": {
+      "prefix_matches": 6,
+      "tokens": [
+        3002,
+        3502,
+        1999
+      ],
+      "visible_chars": [
+        5961,
+        7936,
+        6260
+      ],
+      "numbered_lines": [
+        100,
+        100,
+        96
+      ],
+      "finish": [
+        "stop",
+        "stop",
+        "stop"
+      ]
+    }
+  },
+  "old": {
+    "n": 3,
+    "exact": 0,
+    "same_generation": 0,
+    "same_reasoning": 0,
+    "same_cache": 3,
+    "visible": 0,
+    "empty_both": 0,
+    "visible_diff": 3,
+    "different": [
+      "edge4097_2",
+      "edge4097_1",
+      "tail2"
+    ]
+  },
+  "fixed": {
+    "n": 3,
+    "exact": 3,
+    "same_generation": 3,
+    "same_reasoning": 3,
+    "same_cache": 3,
+    "visible": 3,
+    "empty_both": 0,
+    "visible_diff": 0,
+    "different": []
+  }
+}

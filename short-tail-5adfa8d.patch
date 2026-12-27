@@ -1,0 +1,296 @@
+diff --git a/programs/Quat3rnion/nemochonk/program/control.loom b/programs/Quat3rnion/nemochonk/program/control.loom
+index a2f966aebdb217d1eaa787ec5dce0e7f975294d2..738ccc1aa59d55e0d3a3c893d9309ab24fe982ca 100644
+--- a/programs/Quat3rnion/nemochonk/program/control.loom
++++ b/programs/Quat3rnion/nemochonk/program/control.loom
+@@ -10,6 +10,8 @@ func.decl import("json") @compact(%text: buffer) -> (buffer)
+ 
+ func.decl import("json") @unescape(%source: buffer, %offset: i64, %length: i64, %target: buffer, %target_offset: i64) -> (i64)
+ 
++func.decl import("runner") @execute_2(%stage: i32, %b0: hal.buffer, %b1: hal.buffer) -> (i64)
++
+ func.decl import("runner") @execute_5(%stage: i32, %b0: hal.buffer, %b1: hal.buffer, %b2: hal.buffer, %b3: hal.buffer, %b4: hal.buffer) -> (i64)
+ 
+ func.decl import("runner") @execute_7(%stage: i32, %b0: hal.buffer, %b1: hal.buffer, %b2: hal.buffer, %b3: hal.buffer, %b4: hal.buffer, %b5: hal.buffer, %b6: hal.buffer) -> (i64)
+@@ -2687,7 +2689,62 @@ func.def public @encode_epoch(%control_state: buffer, %plan: buffer, %inputs: bu
+   %seam_c1 = scalar.constant 1 : i32
+   %seam_one_sp = scalar.cmpi eq, %first_count, %seam_c1 : i32
+   %seam_needed = scalar.andi %seam_len_eq, %seam_one_sp : i1
+-  %seam_flag = scalar.extui %seam_needed : i1 to i32
++  // Main dispatches tails of 1..8 tokens through short-batch kernels. A tail
++  // of 1025 needs the same seam correction as a standalone 1025-token span.
++  // Only split ordinary, fully known, single-span text. Keep the original
++  // transfer and publish the full grant once, after both advances.
++  %panel_at = index.constant 1888 : offset
++  %panel = buffer.view %control_state[%panel_at] : buffer -> view<16xi32>
++  %prefix = scalar.constant 4096 : i32
++  %tail = scalar.subi %total, %prefix : i32
++  %below_tail = scalar.subi %tail, %seam_c1 : i32
++  %tiny = scalar.cmpi ult, %below_tail, %c8_i32 : i32
++  %tail_seam = scalar.cmpi eq, %tail, %seam_span : i32
++  %special = scalar.ori %tiny, %tail_seam : i1
++  %candidate = scalar.andi %special, %seam_one_sp : i1
++  %override = scf.if %candidate -> (i32) {
++    %span = buffer.view %plan[%origin] : buffer -> view<9xi32>
++    %credit = view.load %span[7] : view<9xi32> -> i32
++    %features = scalar.ori %media_total, %next_count : i32
++    %exclude = scalar.ori %features, %credit : i32
++    %plain = scalar.cmpi eq, %exclude, %c0_i32 : i32
++    %known = scalar.cmpi eq, %input_count, %total : i32
++    %prompt = scalar.andi %plain, %known : i1
++    %leading = scalar.ctlzi %below_tail : i32
++    %bits = scalar.constant 32 : i32
++    %power = scalar.subi %bits, %leading : i32
++    %bounded_power = scalar.assume %power [range(%power, 0, 11)] : i32
++    %bucket = index.cast %bounded_power : i32 to index
++    %first = view.load %panel[12] : view<16xi32> -> i32
++    %last = view.load %panel[%bucket] : view<16xi32> -> i32
++    %available = scalar.cmpi ne, %first, %c0_i32 : i32
++    %split = scalar.andi %prompt, %available : i1
++    %chosen = scf.select %split, %last, %c0_i32 : i32
++    scf.yield %chosen : i32
++  } else {
++    scf.yield %c0_i32 : i32
++  }
++  view.store %override, %panel[15] : i32, view<16xi32>
++  %split_packet = scalar.cmpi ne, %override, %c0_i32 : i32
++  scf.if %split_packet {
++    // The unused text position word follows the nine plan fields. Save the
++    // tail length and its ordinary flags there. Admission belongs to panel 1.
++    %packet = buffer.view %metadata[%origin] : buffer -> view<14xi32>
++    %flags_now = view.load %packet[10] : view<14xi32> -> i32
++    %keep = scalar.constant 33 : i32
++    %flags_end = scalar.andi %flags_now, %keep : i32
++    %high = scalar.shli %tail, %c8_i32 : i32
++    %word = scalar.ori %high, %flags_end : i32
++    %no_select = scalar.constant -2 : i32
++    %flags_start = scalar.andi %flags_now, %no_select : i32
++    view.store %prefix, %packet[3] : i32, view<14xi32>
++    view.store %prefix, %packet[4] : i32, view<14xi32>
++    view.store %flags_start, %packet[10] : i32, view<14xi32>
++    view.store %word, %packet[13] : i32, view<14xi32>
++  }
++  %special_end = scalar.andi %split_packet, %tail_seam : i1
++  %correct = scalar.ori %seam_needed, %special_end : i1
++  %seam_flag = scalar.extui %correct : i1 to i32
+   view.store %seam_flag, %seam_info[1] : i32, view<2xi32>
+   scf.if %seam_needed {
+     view.store %seam_chunk, %seam_packet[0] : i32, view<1xi32>
+@@ -2790,8 +2847,6 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
+   %c0 = scalar.constant 0 : i32
+   %c1 = scalar.constant 1 : i32
+   %c0_i64 = scalar.constant 0 : i64
+-  %bounded_shape = scalar.assume %shape [range(%shape, 0, 127)] : i32
+-  %shape_index = index.cast %bounded_shape : i32 to index
+   %advance_at = index.constant 128 : offset
+   %verify_at = index.constant 640 : offset
+   %warm_at = index.constant 1152 : offset
+@@ -2804,6 +2859,30 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
+   %levels = view.load %draft_view[1] : view<3xi32> -> i32
+   %kind = view.load %draft_view[2] : view<3xi32> -> i32
+   %drafting = scalar.cmpi ne, %kind, %c0 : i32
++  // Both pieces run in this epoch. Finish warming the prefix before reusing
++  // the residuals, then run ordinary advance and warm on the original tail.
++  %panel_at = index.constant 1888 : offset
++  %panel = buffer.view %control_state[%panel_at] : buffer -> view<16xi32>
++  %override = view.load %panel[15] : view<16xi32> -> i32
++  %split = scalar.cmpi ne, %override, %c0 : i32
++  scf.if %split {
++    %full = view.load %panel[12] : view<16xi32> -> i32
++    %prefix = scalar.subi %full, %c1 : i32
++    %bounded = scalar.assume %prefix [range(%prefix, 0, 127)] : i32
++    %idx = index.cast %bounded : i32 to index
++    %advance = view.load %advance_view[%idx] : view<128xi32> -> i32
++    %advanced = func.call @execute_6(%advance, %residual, %metadata, %origins, %state, %tokens, %outputs) : (i32, hal.buffer, hal.buffer, hal.buffer, hal.buffer, hal.buffer, hal.buffer) -> (i64)
++    scf.if %drafting {
++      %warm = view.load %warm_view[%idx] : view<128xi32> -> i32
++      %warmed = func.call @execute_6(%warm, %residual, %metadata, %draft_origins, %draft_cache, %carry, %tokens) : (i32, hal.buffer, hal.buffer, hal.buffer, hal.buffer, hal.buffer, hal.buffer) -> (i64)
++    }
++    %move = view.load %panel[14] : view<16xi32> -> i32
++    %moved = func.call @execute_2(%move, %metadata, %tokens) : (i32, hal.buffer, hal.buffer) -> (i64)
++  }
++  %ordinal = scalar.subi %override, %c1 : i32
++  %active_shape = scf.select %split, %ordinal, %shape : i32
++  %bounded_shape = scalar.assume %active_shape [range(%active_shape, 0, 127)] : i32
++  %shape_index = index.cast %bounded_shape : i32 to index
+   %propose = scalar.cmpi ne, %proposes, %c0 : i32
+   %verify = scalar.cmpi ne, %verifies, %c0 : i32
+   scf.if %propose {
+diff --git a/programs/Quat3rnion/nemochonk/program/llm.loom b/programs/Quat3rnion/nemochonk/program/llm.loom
+index bff9f8d67171c9fe72e04cbf68bb2e382b5a400d..d1720fafbf0a9d1420115936e712cff9ce83d3fc 100644
+--- a/programs/Quat3rnion/nemochonk/program/llm.loom
++++ b/programs/Quat3rnion/nemochonk/program/llm.loom
+@@ -47178,6 +47178,49 @@ kernel.def export("nemo_verify_rows_c8") @nemo_verify_rows_c8() {
+   kernel.return
+ }
+ 
++// The 4K advance and drafter have both finished. Rebase the remaining text
++// on the same row in device order, without a host readback or a second grant.
++kernel.def export("nemo_panel_tail") @nemo_panel_tail() {
++  %one = index.constant 1 : index
++  kernel.launch.config workgroups(%one, %one, %one) workgroup_size(%one, %one, %one) : index
++} launch(%metadata: buffer, %tokens: buffer) {
++  %origin = index.constant 0 : offset
++  %packet = buffer.view %metadata[%origin] : buffer -> view<14xi32>
++  %word = view.load %packet[13] : view<14xi32> -> i32
++  %shift = scalar.constant 8 : i32
++  %mask = scalar.constant 255 : i32
++  %flags = scalar.andi %word, %mask : i32
++  %tail = scalar.shrui %word, %shift : i32
++  %position = view.load %packet[5] : view<14xi32> -> i32
++  %prefix = scalar.constant 4096 : i32
++  %start = scalar.addi %position, %prefix : i32
++  %limit = scalar.constant 1024 : i32
++  %length = scalar.minui %tail, %limit : i32
++  %zero = scalar.constant 0 : i32
++  view.store %tail, %packet[3] : i32, view<14xi32>
++  view.store %length, %packet[4] : i32, view<14xi32>
++  view.store %start, %packet[5] : i32, view<14xi32>
++  view.store %flags, %packet[10] : i32, view<14xi32>
++  view.store %zero, %packet[13] : i32, view<14xi32>
++  %off = index.constant 16384 : offset
++  %src = buffer.view %tokens[%off] : buffer -> view<1025xi32>
++  %dst = buffer.view %tokens[%origin] : buffer -> view<1025xi32>
++  %bounded = scalar.assume %tail [range(%tail, 1, 1025)] : i32
++  %count = index.cast %bounded : i32 to index
++  %c0 = index.constant 0 : index
++  %c1 = index.constant 1 : index
++  scf.for %i = [%c0 to %count step %c1] {
++    %token = view.load %src[%i] : view<1025xi32> -> i32
++    view.store %token, %dst[%i] : i32, view<1025xi32>
++  }
++  kernel.return
++}
++
++command.def public @llm_panel_tail() launch(%metadata: buffer, %tokens: buffer) {
++  kernel.launch @nemo_panel_tail(%metadata, %tokens) : (buffer, buffer)
++  command.return
++}
++
+ // @encode_epoch shortens a lone 1025-token span to 1024 before @llm_seam adds its last token. Restore that token
+ // so the seam draws at the span's real position.
+ kernel.def export("nemo_seam_row") @nemo_seam_row() {
+diff --git a/programs/Quat3rnion/nemochonk/program/prepare.loom b/programs/Quat3rnion/nemochonk/program/prepare.loom
+index 4fa18823e7247dc2970f90c36ba9ccb4b23adeae..8353e67aae1207fd688fa1e5d2d7786be722d897 100644
+--- a/programs/Quat3rnion/nemochonk/program/prepare.loom
++++ b/programs/Quat3rnion/nemochonk/program/prepare.loom
+@@ -1,3 +1,4 @@
++global.rodata.def @panel_tail_root = bytes("6c6c6d5f70616e656c5f7461696c")
+ global.rodata.def @seam_root = bytes("6c6c6d5f7365616d")
+ config.def @llm.card = false : i1
+ 
+@@ -154,6 +155,10 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
+   %spans_key = global.load @spans_key : buffer
+   %tokens_key = global.load @tokens_key : buffer
+   %pool_key = global.load @pool_key : buffer
++  // After the optional DFlash row flags. Slots 0..13 hold one-based single-span
++  // shape ordinals by log2(width), then the tail command and the current override.
++  %panel_at = index.constant 1888 : offset
++  %panel = buffer.view %state[%panel_at] : buffer -> view<16xi32>
+   %shape_view = buffer.view %shapes[%origin] : buffer -> view<[%count]x2xi64>
+   %maximum, %span_capacity = scf.for %i = [%c0 to %count step %c1](%previous = %c0_i64 : i64, %previous_spans = %c0_i64 : i64) -> (i64, i64) {
+     %tokens = view.load %shape_view[%i, 0] : view<[%count]x2xi64> -> i64
+@@ -172,6 +177,19 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
+     func.call @config_i64(%stage, %spans_key, %spans) : (i32, buffer, i64)
+     func.call @parameter(%stage, %c0_i32, %c0_source, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
+     view.store %stage, %stage_view[%i] : i32, view<[%count]xi32>
++    %one_span = scalar.cmpi eq, %spans, %one_nemo : i64
++    scf.if %one_span {
++      %below_width = scalar.subi %tokens, %one_nemo : i64
++      %low = scalar.trunci %below_width : i64 to i32
++      %zeros = scalar.ctlzi %low : i32
++      %bits = scalar.constant 32 : i32
++      %power = scalar.subi %bits, %zeros : i32
++      %bounded_power = scalar.assume %power [range(%power, 0, 13)] : i32
++      %bucket = index.cast %bounded_power : i32 to index
++      %after = scalar.addi %tag, %one_nemo : i64
++      %ordinal = scalar.trunci %after : i64 to i32
++      view.store %ordinal, %panel[%bucket] : i32, view<16xi32>
++    }
+     %larger = scalar.cmpi ugt, %tokens, %previous : i64
+     %next = scf.select %larger, %tokens, %previous : i64
+     %more_spans = scalar.cmpi ugt, %spans, %previous_spans : i64
+@@ -313,6 +331,9 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
+   func.call @parameter(%seam_stage, %c0_i32, %c0_source, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
+   %seam_info = buffer.view %state[%origin] : buffer -> view<2xi32>
+   view.store %seam_stage, %seam_info[0] : i32, view<2xi32>
++  %tail_name = global.load @panel_tail_root : buffer
++  %tail_stage = func.call @stage(%tail_name, %c0_i64) : (buffer, i64) -> (i32)
++  view.store %tail_stage, %panel[14] : i32, view<16xi32>
+   %smaller = scalar.cmpi ult, %maximum, %prefill : i64
+   %effective = scf.select %smaller, %maximum, %prefill : i64
+   %full_width = scalar.cmpi eq, %maximum, %chunk_size : i64
+diff --git a/programs/Quat3rnion/nemochonk/variants/check.py b/programs/Quat3rnion/nemochonk/variants/check.py
+index 7cf451ac11d3cee1fda05beb16215ffd26dd8968..af6c7174cd6839914201d8e58ef56d28396f2201 100644
+--- a/programs/Quat3rnion/nemochonk/variants/check.py
++++ b/programs/Quat3rnion/nemochonk/variants/check.py
+@@ -11,7 +11,7 @@ from loom.model import ModelCard
+ 
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+-MEASURED = "1291eb265dadbca308fc3c2ecc6c98432e3a201e57abfac0b10c1ddfa89a5726"
++MEASURED = "923f1f5f37b9c6ef465ee9f58448a2a49a620328d81095a3f07a43b19f6c8227"
+ 
+ 
+ class PackageTests(unittest.TestCase):
+diff --git a/tools/test-nemochonk.py b/tools/test-nemochonk.py
+index 7d2bfa6536cb068f83e68b30e739cabfc4a4f91f..8a204ee9133dc2e9a13a41e26ec0dedc66504b45 100644
+--- a/tools/test-nemochonk.py
++++ b/tools/test-nemochonk.py
+@@ -1,4 +1,4 @@
+-"""Check the native launch, decoded Mistral wire format, mixed-batch guards, and 8-span routing."""
++"""Check the native launch, decoded Mistral wire format, mixed-batch guards, 8-span routing, and short prefill tails."""
+ 
+ import argparse
+ import json
+@@ -20,7 +20,7 @@ def loom_test_bin():
+ 
+ parser = argparse.ArgumentParser(description=__doc__)
+ parser.add_argument("--gpu", action="store_true",
+-                    help="also run gfx1151 kernel checks for @nemo_verify_rows_c16 and 5-8-span @map_tokens_4096")
++                    help="also run gfx1151 kernel checks for @nemo_verify_rows_c16, 5-8-span @map_tokens_4096 and short prefill tails")
+ args = parser.parse_args()
+ 
+ package = ROOT / "programs" / NEMO
+@@ -212,7 +212,7 @@ def run_gpu_checks():
+ 
+     with tempfile.TemporaryDirectory() as tmp_s:
+         tmp = Path(tmp_s)
+-        code = [extract("nemo_verify_rows_c16"), extract("map_tokens_4096")]
++        code = [extract("nemo_verify_rows_c16"), extract("map_tokens_4096"), extract("nemo_panel_tail")]
+         types = {}
+         cases = []
+ 
+@@ -294,6 +294,24 @@ def run_gpu_checks():
+             expect(tag, "tm", want_tm)
+             code.extend(["  check.return", "}"])
+ 
++        # Rebase tail tokens on a cached row without changing the sampling record or stale padding.
++        for n in (1, 2, 3, 4, 5, 6, 7, 8, 1025):
++            tag = f"panel_tail_{n}"
++            cases.append(tag)
++            code.append(f"check.case public @{tag} {{")
++            packet = np.array([1, 2, 0, 4096, 4096, 65536, 13, 15, 0, 17, 64 | 32, 20, 1085,
++                               (n << 8) | 33, 1, 2, 3, 4], "<i4")
++            ids = np.arange(1000, 1000 + 8192, dtype="<i4")
++            data(tag, "packet", packet)
++            data(tag, "ids", ids)
++            code.append(f"  kernel.launch @nemo_panel_tail(%packet, %ids) : ({types['packet']}, {types['ids']})")
++            packet[3:6] = n, min(n, 1024), 65536 + 4096
++            packet[10], packet[13] = 33, 0  # sample with penalties, no second admission
++            ids[:n] = ids[4096:4096 + n]
++            expect(tag, "packet", packet)
++            expect(tag, "ids", ids)
++            code.extend(["  check.return", "}"])
++
+         (tmp / "cases.loom").write_text("\n".join(code) + "\n")
+         res = subprocess.run(
+             [loom_test_bin(), "cases.loom", "--target=amdgpu:gfx1151", "--device=amdgpu"],
+@@ -303,7 +321,7 @@ def run_gpu_checks():
+             raise SystemExit(res.stdout[-2000:] or f"loom-test exited {res.returncode}")
+         report = json.loads(res.stdout)
+         assert report["sample_count"] == len(cases) and all(s["passed"] for s in report["samples"])
+-        print(f"OK: {len(cases)} gfx1151 checks (@nemo_verify_rows_c16 [2,2,2,1,8] + 5-8-span @map_tokens_4096)")
++        print(f"OK: {len(cases)} gfx1151 checks (@nemo_verify_rows_c16 [2,2,2,1,8], 5-8 spans and short prefill tails)")
+ 
+ 
+ if args.gpu:
