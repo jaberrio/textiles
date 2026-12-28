@@ -84,17 +84,30 @@ def _header_int(headers, name: str) -> int | None:
 def _header_sha256(headers) -> str | None:
     if headers is None:
         return None
-    for name in ("X-Linked-ETag", "ETag"):
-        raw = headers.get(name)
-        if not raw:
-            continue
-        cleaned = str(raw).strip()
-        if cleaned.startswith("W/"):
-            cleaned = cleaned[2:].strip()
-        cleaned = cleaned.strip('"').lower()
-        if _SHA256_RE.match(cleaned):
-            return cleaned
+    raw = headers.get("X-Linked-ETag")
+    if not raw:
+        return None
+    cleaned = str(raw).strip()
+    if cleaned.startswith("W/"):
+        cleaned = cleaned[2:].strip()
+    cleaned = cleaned.strip('"').lower()
+    if _SHA256_RE.match(cleaned):
+        return cleaned
     return None
+
+
+class _LinkedHeaderRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.linked_size: int | None = None
+        self.linked_sha256: str | None = None
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self.linked_size is None:
+            self.linked_size = _header_int(headers, "X-Linked-Size")
+        if self.linked_sha256 is None:
+            self.linked_sha256 = _header_sha256(headers)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _verify_safetensors_size(path: Path, size: int) -> None:
@@ -136,11 +149,15 @@ def download_hf(repo: str, rev: str, remote: str, dst: Path, token: str | None,
     try:
         written = 0
         hasher = hashlib.sha256()
-        with urllib.request.urlopen(req, timeout=120) as resp, open(tmp, "wb") as out:
+        redir = _LinkedHeaderRedirectHandler()
+        opener = urllib.request.build_opener(redir)
+        with opener.open(req, timeout=120) as resp, open(tmp, "wb") as out:
             expected_len = _header_int(resp.headers, "Content-Length")
             if expected_len is None:
                 expected_len = _header_int(resp.headers, "X-Linked-Size")
-            expected_sha = _header_sha256(resp.headers)
+            if expected_len is None:
+                expected_len = redir.linked_size
+            expected_sha = _header_sha256(resp.headers) or redir.linked_sha256
             while True:
                 chunk = resp.read(8 * 1024 * 1024)
                 if not chunk:

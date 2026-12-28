@@ -12,7 +12,16 @@ Review the [Meta DINOv3 License](https://huggingface.co/facebook/dinov3-vitl16-p
 5. **Stage 4 — Texture/PBR SLAT Flow DiT + 4-Stage Texture SC-VAE Decoder:** Guided subdivision matching Stage 3 fine voxels 1-for-1, outputting linear PBR `base_color`, `metallic`, `roughness`, and `alpha`.
 6. **Stage 5 — Native C++ O-Voxel Extraction & PBR Bake:** By default produces a compact, watertight, UV-mapped glTF 2.0 `.glb` (`~8 MiB`, 50,000 faces, 0 open / 0 non-manifold edges, baked `baseColorTexture`, `metallicRoughnessTexture`, and tangent-space `normalTexture` PNGs). Pass `raw=true` (or `target_faces=0`) for the untouched high-poly vertex-colored dual-grid `.glb`.
 
-## Prepare weights
+## Download the prepared package
+
+A ready-to-run package with all weights already prepared is available on Hugging Face at [`peonist-ai/trellis2-4b-loom`](https://huggingface.co/peonist-ai/trellis2-4b-loom) (accept the Meta DINOv3 license on the model page, then download with no PyTorch or conversion step):
+
+```bash
+hf auth login
+hf download peonist-ai/trellis2-4b-loom --local-dir "$HOME/models/trellis2-4b-pkg"
+```
+
+## Prepare weights (from upstream)
 
 Weights are never committed to this repository. Copy the package folder outside the repo and run `prepare_weights.py` (downloads all pinned upstream files and builds the small channels-last `parameter/*.safetensors` helper files; the ~15 GB of BF16 DiTs, DINOv3, and F16 SC-VAE decoders load **zero-copy** untouched):
 
