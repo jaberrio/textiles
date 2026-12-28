@@ -25891,104 +25891,275 @@ kernel.def export("pp_gdp_24_72_packed") @pp_gdp_24_72_packed() {
   kernel.return
 }
 
-kernel.def export("pp_dsa_kv_256_packed") @pp_dsa_kv_256_packed() {
-  %gx = index.constant 8 : index
-  %gy = index.constant 8 : index
-  %gz = index.constant 8 : index
-  %wg = index.constant 128 : index
+// One 128x128 block of a BF16 projection. Each wave accumulates a 64x64
+// quadrant in increasing K order. Weight panels are still row-major.
+func.def inline @pp_dsa_project_tile(%input: buffer, %weights: buffer, %sm: buffer, %mb: index, %nt: index, %len: i32, %tid_raw: index, %wave_raw: index, %lane_raw: index) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) {
+  %off = index.constant 0 : offset
+  %w_panel = index.constant 786432 : offset
+  %w_off = index.scale %nt, %w_panel : index, offset -> offset
+  %w = buffer.view %weights[%w_off] : buffer -> view<8x16x192x16xbf16>
+  %tid = index.assume %tid_raw [range(%tid_raw, 0, 127)] : index
+  %wave = index.assume %wave_raw [range(%wave_raw, 0, 3)] : index
+  %lane = index.assume %lane_raw [range(%lane_raw, 0, 31)] : index
+  %x = buffer.view %input[%off] : buffer -> view<8x192x512x16xbf16>
+  %ldsA = buffer.view %sm[%off] : buffer -> view<2x128x24xbf16>
+  %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
-  kernel.launch.config workgroups(%gx, %gy, %gz) workgroup_size(%wg, %c1, %c1) : index
-} launch(%buf_x: buffer, %buf_w0: buffer, %buf_w1: buffer, %buf_y0: buffer, %buf_y1: buffer, %buf_meta: buffer) {
-  %o = index.constant 0 : offset
-  %bn = kernel.workgroup.id<x> : index
-  %bm = kernel.workgroup.id<y> : index
-  %slab = kernel.workgroup.id<z> : index
+  %c2 = index.constant 2 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c48 = index.constant 48 : index
   %c64 = index.constant 64 : index
   %c512 = index.constant 512 : index
-  %m_in_slab = index.mul %bm, %c64 : index
-  %m_glob = index.madd %slab, %c512, %m_in_slab : index
-  %mv = buffer.view %buf_meta[%o] : buffer -> view<6xi32>
-  %length = view.load %mv[4] : view<6xi32> -> i32
-  %fi = index.cast %m_glob : index to i32
-  %active = scalar.cmpi slt, %fi, %length : i32
+  %lane16 = index.rem %lane, %c16 : index
+  %wy = index.div %wave, %c2 : index
+  %wx = index.rem %wave, %c2 : index
+  %nb = index.constant 0 : index
+  %slab = index.div %mb, %c512 : index
+  %mb_slab = index.rem %mb, %c512 : index
+  %half_row = index.div %tid, %c64 : index
+  %half_start = index.madd %half_row, %c64, %mb : index
+  %half_idx = index.cast %half_start : index to i32
+  %read_half = scalar.cmpi slt, %half_idx, %len : i32
+  %x_local = scf.select %read_half, %tid, %c0 : index
+  %x_row = index.add %mb_slab, %x_local : index
+  %nb16 = index.div %nb, %c16 : index
+  %q4 = index.constant 4 : index
+  %offb = index.madd %wx, %q4, %nb16 : index
+  %it0 = index.constant 0 : index
+  %wi0 = index.add %offb, %it0 : index
+  %it1 = index.constant 1 : index
+  %wi1 = index.add %offb, %it1 : index
+  %it2 = index.constant 2 : index
+  %wi2 = index.add %offb, %it2 : index
+  %it3 = index.constant 3 : index
+  %wi3 = index.add %offb, %it3 : index
+  %a_base = index.madd %wy, %c64, %lane16 : index
+  %ar0 = index.add %a_base, %c0 : index
+  %ar1 = index.add %a_base, %c16 : index
+  %ar2 = index.add %a_base, %c32 : index
+  %ar3 = index.add %a_base, %c48 : index
+  %zero = vector.splatf 0.0 : vector<8xf32>
+  %init = vector.fragment<init> %zero shape [%c16, %c16] : vector<8xf32>
+  %pa0 = vector.load %x[%slab, %c0, %x_row, 0] : view<8x192x512x16xbf16> -> vector<16xbf16>
+  vector.store %pa0, %ldsA[0, %tid, 0] : vector<16xbf16>, view<2x128x24xbf16>
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %kend_m2 = index.constant 190 : index
+  %s00, %s01, %s02, %s03, %s10, %s11, %s12, %s13, %s20, %s21, %s22, %s23, %s30, %s31, %s32, %s33 = scf.for %kb = [%c0 to %kend_m2 step %c2](%a00 = %init : vector<8xf32>, %a01 = %init : vector<8xf32>, %a02 = %init : vector<8xf32>, %a03 = %init : vector<8xf32>, %a10 = %init : vector<8xf32>, %a11 = %init : vector<8xf32>, %a12 = %init : vector<8xf32>, %a13 = %init : vector<8xf32>, %a20 = %init : vector<8xf32>, %a21 = %init : vector<8xf32>, %a22 = %init : vector<8xf32>, %a23 = %init : vector<8xf32>, %a30 = %init : vector<8xf32>, %a31 = %init : vector<8xf32>, %a32 = %init : vector<8xf32>, %a33 = %init : vector<8xf32>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) {
+    %k1 = index.add %kb, %c1 : index
+    %na1 = vector.load %x[%slab, %k1, %x_row, 0] : view<8x192x512x16xbf16> -> vector<16xbf16>
+    %lb0_0 = vector.load %w[%wi0, %lane16, %kb, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+    %lb1_0 = vector.load %w[%wi1, %lane16, %kb, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+    %lb2_0 = vector.load %w[%wi2, %lane16, %kb, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+    %lb3_0 = vector.load %w[%wi3, %lane16, %kb, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+    %la0_0 = vector.load %ldsA[0, %ar0, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+    %fa0_0 = vector.fragment<lhs> %la0_0 shape [%c16, %c16] : vector<16xbf16>
+    %la1_0 = vector.load %ldsA[0, %ar1, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+    %fa1_0 = vector.fragment<lhs> %la1_0 shape [%c16, %c16] : vector<16xbf16>
+    %la2_0 = vector.load %ldsA[0, %ar2, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+    %fa2_0 = vector.fragment<lhs> %la2_0 shape [%c16, %c16] : vector<16xbf16>
+    %la3_0 = vector.load %ldsA[0, %ar3, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+    %fa3_0 = vector.fragment<lhs> %la3_0 shape [%c16, %c16] : vector<16xbf16>
+    %fb0_0 = vector.fragment<rhs> %lb0_0 shape [%c16, %c16] : vector<16xbf16>
+    %fb1_0 = vector.fragment<rhs> %lb1_0 shape [%c16, %c16] : vector<16xbf16>
+    %fb2_0 = vector.fragment<rhs> %lb2_0 shape [%c16, %c16] : vector<16xbf16>
+    %fb3_0 = vector.fragment<rhs> %lb3_0 shape [%c16, %c16] : vector<16xbf16>
+    %lb0_1 = vector.load %w[%wi0, %lane16, %k1, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+    %m00_0 = vector.mma %fa0_0, %fb0_0, %a00 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m01_0 = vector.mma %fa0_0, %fb1_0, %a01 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m02_0 = vector.mma %fa0_0, %fb2_0, %a02 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m03_0 = vector.mma %fa0_0, %fb3_0, %a03 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m10_0 = vector.mma %fa1_0, %fb0_0, %a10 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m11_0 = vector.mma %fa1_0, %fb1_0, %a11 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m12_0 = vector.mma %fa1_0, %fb2_0, %a12 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m13_0 = vector.mma %fa1_0, %fb3_0, %a13 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m20_0 = vector.mma %fa2_0, %fb0_0, %a20 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m21_0 = vector.mma %fa2_0, %fb1_0, %a21 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m22_0 = vector.mma %fa2_0, %fb2_0, %a22 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m23_0 = vector.mma %fa2_0, %fb3_0, %a23 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m30_0 = vector.mma %fa3_0, %fb0_0, %a30 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m31_0 = vector.mma %fa3_0, %fb1_0, %a31 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m32_0 = vector.mma %fa3_0, %fb2_0, %a32 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m33_0 = vector.mma %fa3_0, %fb3_0, %a33 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    vector.store %na1, %ldsA[1, %tid, 0] : vector<16xbf16>, view<2x128x24xbf16>
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %k2 = index.add %kb, %c2 : index
+    %na2 = vector.load %x[%slab, %k2, %x_row, 0] : view<8x192x512x16xbf16> -> vector<16xbf16>
+    %lb1_1 = vector.load %w[%wi1, %lane16, %k1, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+    %lb2_1 = vector.load %w[%wi2, %lane16, %k1, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+    %lb3_1 = vector.load %w[%wi3, %lane16, %k1, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+    %la0_1 = vector.load %ldsA[1, %ar0, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+    %fa0_1 = vector.fragment<lhs> %la0_1 shape [%c16, %c16] : vector<16xbf16>
+    %la1_1 = vector.load %ldsA[1, %ar1, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+    %fa1_1 = vector.fragment<lhs> %la1_1 shape [%c16, %c16] : vector<16xbf16>
+    %la2_1 = vector.load %ldsA[1, %ar2, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+    %fa2_1 = vector.fragment<lhs> %la2_1 shape [%c16, %c16] : vector<16xbf16>
+    %la3_1 = vector.load %ldsA[1, %ar3, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+    %fa3_1 = vector.fragment<lhs> %la3_1 shape [%c16, %c16] : vector<16xbf16>
+    %fb0_1 = vector.fragment<rhs> %lb0_1 shape [%c16, %c16] : vector<16xbf16>
+    %fb1_1 = vector.fragment<rhs> %lb1_1 shape [%c16, %c16] : vector<16xbf16>
+    %fb2_1 = vector.fragment<rhs> %lb2_1 shape [%c16, %c16] : vector<16xbf16>
+    %fb3_1 = vector.fragment<rhs> %lb3_1 shape [%c16, %c16] : vector<16xbf16>
+    %m00_1 = vector.mma %fa0_1, %fb0_1, %m00_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m01_1 = vector.mma %fa0_1, %fb1_1, %m01_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m02_1 = vector.mma %fa0_1, %fb2_1, %m02_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m03_1 = vector.mma %fa0_1, %fb3_1, %m03_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m10_1 = vector.mma %fa1_1, %fb0_1, %m10_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m11_1 = vector.mma %fa1_1, %fb1_1, %m11_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m12_1 = vector.mma %fa1_1, %fb2_1, %m12_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m13_1 = vector.mma %fa1_1, %fb3_1, %m13_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m20_1 = vector.mma %fa2_1, %fb0_1, %m20_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m21_1 = vector.mma %fa2_1, %fb1_1, %m21_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m22_1 = vector.mma %fa2_1, %fb2_1, %m22_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m23_1 = vector.mma %fa2_1, %fb3_1, %m23_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m30_1 = vector.mma %fa3_1, %fb0_1, %m30_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m31_1 = vector.mma %fa3_1, %fb1_1, %m31_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m32_1 = vector.mma %fa3_1, %fb2_1, %m32_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    %m33_1 = vector.mma %fa3_1, %fb3_1, %m33_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+    vector.store %na2, %ldsA[0, %tid, 0] : vector<16xbf16>, view<2x128x24xbf16>
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    scf.yield %m00_1, %m01_1, %m02_1, %m03_1, %m10_1, %m11_1, %m12_1, %m13_1, %m20_1, %m21_1, %m22_1, %m23_1, %m30_1, %m31_1, %m32_1, %m33_1 : vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>
+  }
+  %klast = index.constant 191 : index
+  %naL = vector.load %x[%slab, %klast, %x_row, 0] : view<8x192x512x16xbf16> -> vector<16xbf16>
+  %lb0_L0 = vector.load %w[%wi0, %lane16, %kend_m2, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+  %lb1_L0 = vector.load %w[%wi1, %lane16, %kend_m2, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+  %lb2_L0 = vector.load %w[%wi2, %lane16, %kend_m2, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+  %lb3_L0 = vector.load %w[%wi3, %lane16, %kend_m2, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+  %la0_L0 = vector.load %ldsA[0, %ar0, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+  %fa0_L0 = vector.fragment<lhs> %la0_L0 shape [%c16, %c16] : vector<16xbf16>
+  %la1_L0 = vector.load %ldsA[0, %ar1, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+  %fa1_L0 = vector.fragment<lhs> %la1_L0 shape [%c16, %c16] : vector<16xbf16>
+  %la2_L0 = vector.load %ldsA[0, %ar2, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+  %fa2_L0 = vector.fragment<lhs> %la2_L0 shape [%c16, %c16] : vector<16xbf16>
+  %la3_L0 = vector.load %ldsA[0, %ar3, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+  %fa3_L0 = vector.fragment<lhs> %la3_L0 shape [%c16, %c16] : vector<16xbf16>
+  %fb0_L0 = vector.fragment<rhs> %lb0_L0 shape [%c16, %c16] : vector<16xbf16>
+  %fb1_L0 = vector.fragment<rhs> %lb1_L0 shape [%c16, %c16] : vector<16xbf16>
+  %fb2_L0 = vector.fragment<rhs> %lb2_L0 shape [%c16, %c16] : vector<16xbf16>
+  %fb3_L0 = vector.fragment<rhs> %lb3_L0 shape [%c16, %c16] : vector<16xbf16>
+  %lb0_L1 = vector.load %w[%wi0, %lane16, %klast, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+  %m00_L0 = vector.mma %fa0_L0, %fb0_L0, %s00 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m01_L0 = vector.mma %fa0_L0, %fb1_L0, %s01 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m02_L0 = vector.mma %fa0_L0, %fb2_L0, %s02 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m03_L0 = vector.mma %fa0_L0, %fb3_L0, %s03 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m10_L0 = vector.mma %fa1_L0, %fb0_L0, %s10 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m11_L0 = vector.mma %fa1_L0, %fb1_L0, %s11 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m12_L0 = vector.mma %fa1_L0, %fb2_L0, %s12 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m13_L0 = vector.mma %fa1_L0, %fb3_L0, %s13 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m20_L0 = vector.mma %fa2_L0, %fb0_L0, %s20 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m21_L0 = vector.mma %fa2_L0, %fb1_L0, %s21 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m22_L0 = vector.mma %fa2_L0, %fb2_L0, %s22 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m23_L0 = vector.mma %fa2_L0, %fb3_L0, %s23 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m30_L0 = vector.mma %fa3_L0, %fb0_L0, %s30 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m31_L0 = vector.mma %fa3_L0, %fb1_L0, %s31 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m32_L0 = vector.mma %fa3_L0, %fb2_L0, %s32 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m33_L0 = vector.mma %fa3_L0, %fb3_L0, %s33 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  vector.store %naL, %ldsA[1, %tid, 0] : vector<16xbf16>, view<2x128x24xbf16>
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %lb1_L1 = vector.load %w[%wi1, %lane16, %klast, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+  %lb2_L1 = vector.load %w[%wi2, %lane16, %klast, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+  %lb3_L1 = vector.load %w[%wi3, %lane16, %klast, 0] : view<8x16x192x16xbf16> -> vector<16xbf16>
+  %la0_L1 = vector.load %ldsA[1, %ar0, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+  %fa0_L1 = vector.fragment<lhs> %la0_L1 shape [%c16, %c16] : vector<16xbf16>
+  %la1_L1 = vector.load %ldsA[1, %ar1, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+  %fa1_L1 = vector.fragment<lhs> %la1_L1 shape [%c16, %c16] : vector<16xbf16>
+  %la2_L1 = vector.load %ldsA[1, %ar2, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+  %fa2_L1 = vector.fragment<lhs> %la2_L1 shape [%c16, %c16] : vector<16xbf16>
+  %la3_L1 = vector.load %ldsA[1, %ar3, 0] : view<2x128x24xbf16> -> vector<16xbf16>
+  %fa3_L1 = vector.fragment<lhs> %la3_L1 shape [%c16, %c16] : vector<16xbf16>
+  %fb0_L1 = vector.fragment<rhs> %lb0_L1 shape [%c16, %c16] : vector<16xbf16>
+  %fb1_L1 = vector.fragment<rhs> %lb1_L1 shape [%c16, %c16] : vector<16xbf16>
+  %fb2_L1 = vector.fragment<rhs> %lb2_L1 shape [%c16, %c16] : vector<16xbf16>
+  %fb3_L1 = vector.fragment<rhs> %lb3_L1 shape [%c16, %c16] : vector<16xbf16>
+  %m00_L1 = vector.mma %fa0_L1, %fb0_L1, %m00_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m01_L1 = vector.mma %fa0_L1, %fb1_L1, %m01_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m02_L1 = vector.mma %fa0_L1, %fb2_L1, %m02_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m03_L1 = vector.mma %fa0_L1, %fb3_L1, %m03_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m10_L1 = vector.mma %fa1_L1, %fb0_L1, %m10_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m11_L1 = vector.mma %fa1_L1, %fb1_L1, %m11_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m12_L1 = vector.mma %fa1_L1, %fb2_L1, %m12_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m13_L1 = vector.mma %fa1_L1, %fb3_L1, %m13_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m20_L1 = vector.mma %fa2_L1, %fb0_L1, %m20_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m21_L1 = vector.mma %fa2_L1, %fb1_L1, %m21_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m22_L1 = vector.mma %fa2_L1, %fb2_L1, %m22_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m23_L1 = vector.mma %fa2_L1, %fb3_L1, %m23_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m30_L1 = vector.mma %fa3_L1, %fb0_L1, %m30_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m31_L1 = vector.mma %fa3_L1, %fb1_L1, %m31_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m32_L1 = vector.mma %fa3_L1, %fb2_L1, %m32_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  %m33_L1 = vector.mma %fa3_L1, %fb3_L1, %m33_L0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+  func.return %m00_L1, %m01_L1, %m02_L1, %m03_L1, %m10_L1, %m11_L1, %m12_L1, %m13_L1, %m20_L1, %m21_L1, %m22_L1, %m23_L1, %m30_L1, %m31_L1, %m32_L1, %m33_L1 : vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>
+}
+
+kernel.def export("pp_dsa_kv_256_packed") @pp_dsa_kv_256_packed() {
+  %gx = index.constant 128 : index
+  %wg = index.constant 128 : index
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%gx, %c1, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%input: buffer, %wk0: buffer, %wv0: buffer, %yk0: buffer, %yv0: buffer, %metadata: buffer) {
+  %off = index.constant 0 : offset
+  %meta = buffer.view %metadata[%off] : buffer -> view<6xi32>
+  %len = view.load %meta[4] : view<6xi32> -> i32
+  %id = kernel.workgroup.id<x> : index
+  %c4 = index.constant 4 : index
+  %block = index.constant 128 : index
+  %mt = index.div %id, %c4 : index
+  %tile = index.rem %id, %c4 : index
+  %mb = index.mul %mt, %block : index
+  %mi = index.cast %mb : index to i32
+  %active = scalar.cmpi slt, %mi, %len : i32
   scf.if %active {
-    %x = buffer.view %buf_x[%o] : buffer -> view<8x192x512x16xbf16>
-    %half_gx = index.constant 4 : index
-    %is_first = index.cmp ult, %bn, %half_gx : index
-    %bn_sub = index.sub %bn, %half_gx : index
-    %bn_eff = scf.select %is_first, %bn, %bn_sub : index
-    %w0 = buffer.view %buf_w0[%o] : buffer -> view<256x192x16xbf16>
-    %w1 = buffer.view %buf_w1[%o] : buffer -> view<256x192x16xbf16>
-    %y0 = buffer.view %buf_y0[%o] : buffer -> view<4096x256xf32>
-    %y1 = buffer.view %buf_y1[%o] : buffer -> view<4096x256xf32>
+    %pair = index.constant 2 : index
+    %from_v = index.cmp uge, %tile, %pair : index
+    %weights = scf.select %from_v, %wv0, %wk0 : buffer
+    %out = scf.select %from_v, %yv0, %yk0 : buffer
+    %nt = index.rem %tile, %pair : index
+    %y = buffer.view %out[%off] : buffer -> view<4096x256xf32>
+    %sm_bytes = index.constant 12288 : offset
+    %sm = buffer.alloca<workgroup> align(16) %sm_bytes : buffer
+    %tid = kernel.workitem.id<x> : index
     %wave = kernel.subgroup.id : index
     %lane = kernel.subgroup.lane.id : index
+    %m00_L1, %m01_L1, %m02_L1, %m03_L1, %m10_L1, %m11_L1, %m12_L1, %m13_L1, %m20_L1, %m21_L1, %m22_L1, %m23_L1, %m30_L1, %m31_L1, %m32_L1, %m33_L1 = func.call @pp_dsa_project_tile(%input, %weights, %sm, %mb, %nt, %len, %tid, %wave, %lane) : (buffer, buffer, buffer, index, index, i32, index, index, index) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>)
+    // Match the original 64-row write boundary even on a one-row tail.
     %c0 = index.constant 0 : index
-    %c1 = index.constant 1 : index
     %c2 = index.constant 2 : index
     %c16 = index.constant 16 : index
-    %c192 = index.constant 192 : index
-    %c_wgn = index.constant 64 : index
-    %c_wm = index.constant 32 : index
-    %c_wn = index.constant 32 : index
-    %wm_id = index.div %wave, %c2 : index
-    %wn_id = index.rem %wave, %c2 : index
-    %lane16 = index.rem %lane, %c16 : index
-    %n_base = index.mul %bn_eff, %c_wgn : index
-    %m_w = index.madd %wm_id, %c_wm, %m_in_slab : index
-    %mg_w = index.madd %wm_id, %c_wm, %m_glob : index
-    %n_w = index.madd %wn_id, %c_wn, %n_base : index
-    %rm0 = index.add %m_w, %lane16 : index
-    %off_m1 = index.constant 16 : index
-    %mw1 = index.add %m_w, %off_m1 : index
-    %mgw1 = index.add %mg_w, %off_m1 : index
-    %rm1 = index.add %mw1, %lane16 : index
-    %cn0 = index.add %n_w, %lane16 : index
-    %off_n1 = index.constant 16 : index
-    %nw1 = index.add %n_w, %off_n1 : index
-    %cn1 = index.add %nw1, %lane16 : index
-    %seed = vector.splatf 0.0 : vector<8xf32>
-    %init = vector.fragment<init> %seed shape [%c16, %c16] : vector<8xf32>
-    scf.if %is_first {
-      %r_a0_0, %r_a0_1, %r_a1_0, %r_a1_1 = scf.for %k = [%c0 to %c192 step %c1](%a0_0 = %init : vector<8xf32>, %a0_1 = %init : vector<8xf32>, %a1_0 = %init : vector<8xf32>, %a1_1 = %init : vector<8xf32>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) {
-        %wv0 = vector.load %w0[%cn0, %k, 0] : view<256x192x16xbf16> -> vector<16xbf16>
-        %bf0 = vector.fragment<rhs> %wv0 shape [%c16, %c16] : vector<16xbf16>
-        %wv1 = vector.load %w0[%cn1, %k, 0] : view<256x192x16xbf16> -> vector<16xbf16>
-        %bf1 = vector.fragment<rhs> %wv1 shape [%c16, %c16] : vector<16xbf16>
-        %xv0 = vector.load %x[%slab, %k, %rm0, 0] : view<8x192x512x16xbf16> -> vector<16xbf16>
-        %af0 = vector.fragment<lhs> %xv0 shape [%c16, %c16] : vector<16xbf16>
-        %xv1 = vector.load %x[%slab, %k, %rm1, 0] : view<8x192x512x16xbf16> -> vector<16xbf16>
-        %af1 = vector.fragment<lhs> %xv1 shape [%c16, %c16] : vector<16xbf16>
-        %n_a0_0 = vector.mma %af0, %bf0, %a0_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-        %n_a0_1 = vector.mma %af0, %bf1, %a0_1 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-        %n_a1_0 = vector.mma %af1, %bf0, %a1_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-        %n_a1_1 = vector.mma %af1, %bf1, %a1_1 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-        scf.yield %n_a0_0, %n_a0_1, %n_a1_0, %n_a1_1 : vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>
-      }
-      vector.fragment.store<result> %r_a0_0, %y0[%mg_w, %n_w] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
-      vector.fragment.store<result> %r_a0_1, %y0[%mg_w, %nw1] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
-      vector.fragment.store<result> %r_a1_0, %y0[%mgw1, %n_w] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
-      vector.fragment.store<result> %r_a1_1, %y0[%mgw1, %nw1] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
-    } else {
-      %r_a0_0, %r_a0_1, %r_a1_0, %r_a1_1 = scf.for %k = [%c0 to %c192 step %c1](%a0_0 = %init : vector<8xf32>, %a0_1 = %init : vector<8xf32>, %a1_0 = %init : vector<8xf32>, %a1_1 = %init : vector<8xf32>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) {
-        %wv0 = vector.load %w1[%cn0, %k, 0] : view<256x192x16xbf16> -> vector<16xbf16>
-        %bf0 = vector.fragment<rhs> %wv0 shape [%c16, %c16] : vector<16xbf16>
-        %wv1 = vector.load %w1[%cn1, %k, 0] : view<256x192x16xbf16> -> vector<16xbf16>
-        %bf1 = vector.fragment<rhs> %wv1 shape [%c16, %c16] : vector<16xbf16>
-        %xv0 = vector.load %x[%slab, %k, %rm0, 0] : view<8x192x512x16xbf16> -> vector<16xbf16>
-        %af0 = vector.fragment<lhs> %xv0 shape [%c16, %c16] : vector<16xbf16>
-        %xv1 = vector.load %x[%slab, %k, %rm1, 0] : view<8x192x512x16xbf16> -> vector<16xbf16>
-        %af1 = vector.fragment<lhs> %xv1 shape [%c16, %c16] : vector<16xbf16>
-        %n_a0_0 = vector.mma %af0, %bf0, %a0_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-        %n_a0_1 = vector.mma %af0, %bf1, %a0_1 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-        %n_a1_0 = vector.mma %af1, %bf0, %a1_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-        %n_a1_1 = vector.mma %af1, %bf1, %a1_1 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-        scf.yield %n_a0_0, %n_a0_1, %n_a1_0, %n_a1_1 : vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>
-      }
-      vector.fragment.store<result> %r_a0_0, %y1[%mg_w, %n_w] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
-      vector.fragment.store<result> %r_a0_1, %y1[%mg_w, %nw1] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
-      vector.fragment.store<result> %r_a1_0, %y1[%mgw1, %n_w] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
-      vector.fragment.store<result> %r_a1_1, %y1[%mgw1, %nw1] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+    %c32 = index.constant 32 : index
+    %c48 = index.constant 48 : index
+    %c64 = index.constant 64 : index
+    %wy = index.div %wave, %c2 : index
+    %wx = index.rem %wave, %c2 : index
+    %nb = index.mul %nt, %block : index
+    %rbase = index.madd %wy, %c64, %mb : index
+    %cbase = index.madd %wx, %c64, %nb : index
+    %first_row = index.cast %rbase : index to i32
+    %write_half = scalar.cmpi slt, %first_row, %len : i32
+    scf.if %write_half {
+      %rr0 = index.add %rbase, %c0 : index
+      %cc0 = index.add %cbase, %c0 : index
+      %rr1 = index.add %rbase, %c16 : index
+      %cc1 = index.add %cbase, %c16 : index
+      %rr2 = index.add %rbase, %c32 : index
+      %cc2 = index.add %cbase, %c32 : index
+      %rr3 = index.add %rbase, %c48 : index
+      %cc3 = index.add %cbase, %c48 : index
+      vector.fragment.store<result> %m00_L1, %y[%rr0, %cc0] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m01_L1, %y[%rr0, %cc1] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m02_L1, %y[%rr0, %cc2] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m03_L1, %y[%rr0, %cc3] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m10_L1, %y[%rr1, %cc0] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m11_L1, %y[%rr1, %cc1] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m12_L1, %y[%rr1, %cc2] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m13_L1, %y[%rr1, %cc3] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m20_L1, %y[%rr2, %cc0] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m21_L1, %y[%rr2, %cc1] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m22_L1, %y[%rr2, %cc2] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m23_L1, %y[%rr2, %cc3] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m30_L1, %y[%rr3, %cc0] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m31_L1, %y[%rr3, %cc1] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m32_L1, %y[%rr3, %cc2] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
+      vector.fragment.store<result> %m33_L1, %y[%rr3, %cc3] shape [%c16, %c16] : vector<8xf32>, view<4096x256xf32>
     }
   }
   kernel.return
@@ -26088,217 +26259,70 @@ kernel.def export("dsa2048_proj_qnorm_pack") @dsa2048_proj_qnorm_pack() {
 }
 
 kernel.def export("dsa2048_proj_q_slab") @dsa2048_proj_q_slab() {
-  %gx = index.constant 8 : index
-  %gy = index.constant 8 : index
-  %gz = index.constant 8 : index
+  %gx = index.constant 128 : index
   %wg = index.constant 128 : index
   %c1 = index.constant 1 : index
-  kernel.launch.config workgroups(%gx, %gy, %gz) workgroup_size(%wg, %c1, %c1) : index
-} launch(%buf_x: buffer, %buf_w: buffer, %buf_y: buffer, %buf_meta: buffer) {
-  %o = index.constant 0 : offset
-  %bn = kernel.workgroup.id<x> : index
-  %bm = kernel.workgroup.id<y> : index
-  %slab = kernel.workgroup.id<z> : index
-  %c64 = index.constant 64 : index
-  %c512 = index.constant 512 : index
-  %m_in_slab = index.mul %bm, %c64 : index
-  %m_glob = index.madd %slab, %c512, %m_in_slab : index
-  %mv = buffer.view %buf_meta[%o] : buffer -> view<6xi32>
-  %length = view.load %mv[4] : view<6xi32> -> i32
-  %fi = index.cast %m_glob : index to i32
-  %active = scalar.cmpi slt, %fi, %length : i32
+  kernel.launch.config workgroups(%gx, %c1, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%input: buffer, %weights: buffer, %out: buffer, %metadata: buffer) {
+  %off = index.constant 0 : offset
+  %meta = buffer.view %metadata[%off] : buffer -> view<6xi32>
+  %len = view.load %meta[4] : view<6xi32> -> i32
+  %id = kernel.workgroup.id<x> : index
+  %c4 = index.constant 4 : index
+  %block = index.constant 128 : index
+  %mt = index.div %id, %c4 : index
+  %nt = index.rem %id, %c4 : index
+  %mb = index.mul %mt, %block : index
+  %mi = index.cast %mb : index to i32
+  %active = scalar.cmpi slt, %mi, %len : i32
   scf.if %active {
-    %x = buffer.view %buf_x[%o] : buffer -> view<8x192x512x16xbf16>
-    %w = buffer.view %buf_w[%o] : buffer -> view<512x192x16xbf16>
-    %y = buffer.view %buf_y[%o] : buffer -> view<4096x512xf16>
+    %y = buffer.view %out[%off] : buffer -> view<4096x512xf16>
+    %sm_bytes = index.constant 12288 : offset
+    %sm = buffer.alloca<workgroup> align(16) %sm_bytes : buffer
+    %tid = kernel.workitem.id<x> : index
     %wave = kernel.subgroup.id : index
     %lane = kernel.subgroup.lane.id : index
+    %m00_L1, %m01_L1, %m02_L1, %m03_L1, %m10_L1, %m11_L1, %m12_L1, %m13_L1, %m20_L1, %m21_L1, %m22_L1, %m23_L1, %m30_L1, %m31_L1, %m32_L1, %m33_L1 = func.call @pp_dsa_project_tile(%input, %weights, %sm, %mb, %nt, %len, %tid, %wave, %lane) : (buffer, buffer, buffer, index, index, i32, index, index, index) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>)
+    // Match the original 64-row write boundary even on a one-row tail.
     %c0 = index.constant 0 : index
-    %c1 = index.constant 1 : index
     %c2 = index.constant 2 : index
     %c16 = index.constant 16 : index
-    %c192 = index.constant 192 : index
-    %c_wgn = index.constant 64 : index
-    %c_wm = index.constant 32 : index
-    %c_wn = index.constant 32 : index
-    %wm_id = index.div %wave, %c2 : index
-    %wn_id = index.rem %wave, %c2 : index
-    %lane16 = index.rem %lane, %c16 : index
-    %half = index.div %lane, %c16 : index
-    %n_base = index.mul %bn, %c_wgn : index
-    %m_w = index.madd %wm_id, %c_wm, %m_in_slab : index
-    %mg_w = index.madd %wm_id, %c_wm, %m_glob : index
-    %n_w = index.madd %wn_id, %c_wn, %n_base : index
-    %rm0 = index.add %m_w, %lane16 : index
-    %off_m1 = index.constant 16 : index
-    %mw1 = index.add %m_w, %off_m1 : index
-    %mgw1 = index.add %mg_w, %off_m1 : index
-    %rm1 = index.add %mw1, %lane16 : index
-    %cn0 = index.add %n_w, %lane16 : index
-    %off_n1 = index.constant 16 : index
-    %nw1 = index.add %n_w, %off_n1 : index
-    %cn1 = index.add %nw1, %lane16 : index
-    %seed = vector.splatf 0.0 : vector<8xf32>
-    %init = vector.fragment<init> %seed shape [%c16, %c16] : vector<8xf32>
-    %r_a0_0, %r_a0_1, %r_a1_0, %r_a1_1 = scf.for %k = [%c0 to %c192 step %c1](%a0_0 = %init : vector<8xf32>, %a0_1 = %init : vector<8xf32>, %a1_0 = %init : vector<8xf32>, %a1_1 = %init : vector<8xf32>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) {
-      %wv0 = vector.load %w[%cn0, %k, 0] : view<512x192x16xbf16> -> vector<16xbf16>
-      %bf0 = vector.fragment<rhs> %wv0 shape [%c16, %c16] : vector<16xbf16>
-      %wv1 = vector.load %w[%cn1, %k, 0] : view<512x192x16xbf16> -> vector<16xbf16>
-      %bf1 = vector.fragment<rhs> %wv1 shape [%c16, %c16] : vector<16xbf16>
-      %xv0 = vector.load %x[%slab, %k, %rm0, 0] : view<8x192x512x16xbf16> -> vector<16xbf16>
-      %af0 = vector.fragment<lhs> %xv0 shape [%c16, %c16] : vector<16xbf16>
-      %xv1 = vector.load %x[%slab, %k, %rm1, 0] : view<8x192x512x16xbf16> -> vector<16xbf16>
-      %af1 = vector.fragment<lhs> %xv1 shape [%c16, %c16] : vector<16xbf16>
-      %n_a0_0 = vector.mma %af0, %bf0, %a0_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-      %n_a0_1 = vector.mma %af0, %bf1, %a0_1 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-      %n_a1_0 = vector.mma %af1, %bf0, %a1_0 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-      %n_a1_1 = vector.mma %af1, %bf1, %a1_1 : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
-      scf.yield %n_a0_0, %n_a0_1, %n_a1_0, %n_a1_1 : vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>
+    %c32 = index.constant 32 : index
+    %c48 = index.constant 48 : index
+    %c64 = index.constant 64 : index
+    %wy = index.div %wave, %c2 : index
+    %wx = index.rem %wave, %c2 : index
+    %nb = index.mul %nt, %block : index
+    %rbase = index.madd %wy, %c64, %mb : index
+    %cbase = index.madd %wx, %c64, %nb : index
+    %first_row = index.cast %rbase : index to i32
+    %write_half = scalar.cmpi slt, %first_row, %len : i32
+    scf.if %write_half {
+      %rr0 = index.add %rbase, %c0 : index
+      %cc0 = index.add %cbase, %c0 : index
+      %rr1 = index.add %rbase, %c16 : index
+      %cc1 = index.add %cbase, %c16 : index
+      %rr2 = index.add %rbase, %c32 : index
+      %cc2 = index.add %cbase, %c32 : index
+      %rr3 = index.add %rbase, %c48 : index
+      %cc3 = index.add %cbase, %c48 : index
+      vector.fragment.store<result> %m00_L1, %y[%rr0, %cc0] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m01_L1, %y[%rr0, %cc1] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m02_L1, %y[%rr0, %cc2] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m03_L1, %y[%rr0, %cc3] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m10_L1, %y[%rr1, %cc0] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m11_L1, %y[%rr1, %cc1] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m12_L1, %y[%rr1, %cc2] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m13_L1, %y[%rr1, %cc3] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m20_L1, %y[%rr2, %cc0] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m21_L1, %y[%rr2, %cc1] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m22_L1, %y[%rr2, %cc2] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m23_L1, %y[%rr2, %cc3] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m30_L1, %y[%rr3, %cc0] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m31_L1, %y[%rr3, %cc1] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m32_L1, %y[%rr3, %cc2] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
+      vector.fragment.store<result> %m33_L1, %y[%rr3, %cc3] shape [%c16, %c16] : vector<8xf32>, view<4096x512xf16>
     }
-    %e_0_0 = index.constant 0 : index
-    %ro_0_0 = index.add %e_0_0, %half : index
-    %yr_0_0 = index.add %mg_w, %ro_0_0 : index
-    %v_0_0_0 = vector.extract %r_a0_0[0] : vector<8xf32> -> f32
-    %h_0_0_0 = scalar.fptrunc %v_0_0_0 : f32 to f16
-    view.store %h_0_0_0, %y[%yr_0_0, %cn0] : f16, view<4096x512xf16>
-    %v_0_1_0 = vector.extract %r_a0_1[0] : vector<8xf32> -> f32
-    %h_0_1_0 = scalar.fptrunc %v_0_1_0 : f32 to f16
-    view.store %h_0_1_0, %y[%yr_0_0, %cn1] : f16, view<4096x512xf16>
-    %e_0_1 = index.constant 2 : index
-    %ro_0_1 = index.add %e_0_1, %half : index
-    %yr_0_1 = index.add %mg_w, %ro_0_1 : index
-    %v_0_0_1 = vector.extract %r_a0_0[1] : vector<8xf32> -> f32
-    %h_0_0_1 = scalar.fptrunc %v_0_0_1 : f32 to f16
-    view.store %h_0_0_1, %y[%yr_0_1, %cn0] : f16, view<4096x512xf16>
-    %v_0_1_1 = vector.extract %r_a0_1[1] : vector<8xf32> -> f32
-    %h_0_1_1 = scalar.fptrunc %v_0_1_1 : f32 to f16
-    view.store %h_0_1_1, %y[%yr_0_1, %cn1] : f16, view<4096x512xf16>
-    %e_0_2 = index.constant 4 : index
-    %ro_0_2 = index.add %e_0_2, %half : index
-    %yr_0_2 = index.add %mg_w, %ro_0_2 : index
-    %v_0_0_2 = vector.extract %r_a0_0[2] : vector<8xf32> -> f32
-    %h_0_0_2 = scalar.fptrunc %v_0_0_2 : f32 to f16
-    view.store %h_0_0_2, %y[%yr_0_2, %cn0] : f16, view<4096x512xf16>
-    %v_0_1_2 = vector.extract %r_a0_1[2] : vector<8xf32> -> f32
-    %h_0_1_2 = scalar.fptrunc %v_0_1_2 : f32 to f16
-    view.store %h_0_1_2, %y[%yr_0_2, %cn1] : f16, view<4096x512xf16>
-    %e_0_3 = index.constant 6 : index
-    %ro_0_3 = index.add %e_0_3, %half : index
-    %yr_0_3 = index.add %mg_w, %ro_0_3 : index
-    %v_0_0_3 = vector.extract %r_a0_0[3] : vector<8xf32> -> f32
-    %h_0_0_3 = scalar.fptrunc %v_0_0_3 : f32 to f16
-    view.store %h_0_0_3, %y[%yr_0_3, %cn0] : f16, view<4096x512xf16>
-    %v_0_1_3 = vector.extract %r_a0_1[3] : vector<8xf32> -> f32
-    %h_0_1_3 = scalar.fptrunc %v_0_1_3 : f32 to f16
-    view.store %h_0_1_3, %y[%yr_0_3, %cn1] : f16, view<4096x512xf16>
-    %e_0_4 = index.constant 8 : index
-    %ro_0_4 = index.add %e_0_4, %half : index
-    %yr_0_4 = index.add %mg_w, %ro_0_4 : index
-    %v_0_0_4 = vector.extract %r_a0_0[4] : vector<8xf32> -> f32
-    %h_0_0_4 = scalar.fptrunc %v_0_0_4 : f32 to f16
-    view.store %h_0_0_4, %y[%yr_0_4, %cn0] : f16, view<4096x512xf16>
-    %v_0_1_4 = vector.extract %r_a0_1[4] : vector<8xf32> -> f32
-    %h_0_1_4 = scalar.fptrunc %v_0_1_4 : f32 to f16
-    view.store %h_0_1_4, %y[%yr_0_4, %cn1] : f16, view<4096x512xf16>
-    %e_0_5 = index.constant 10 : index
-    %ro_0_5 = index.add %e_0_5, %half : index
-    %yr_0_5 = index.add %mg_w, %ro_0_5 : index
-    %v_0_0_5 = vector.extract %r_a0_0[5] : vector<8xf32> -> f32
-    %h_0_0_5 = scalar.fptrunc %v_0_0_5 : f32 to f16
-    view.store %h_0_0_5, %y[%yr_0_5, %cn0] : f16, view<4096x512xf16>
-    %v_0_1_5 = vector.extract %r_a0_1[5] : vector<8xf32> -> f32
-    %h_0_1_5 = scalar.fptrunc %v_0_1_5 : f32 to f16
-    view.store %h_0_1_5, %y[%yr_0_5, %cn1] : f16, view<4096x512xf16>
-    %e_0_6 = index.constant 12 : index
-    %ro_0_6 = index.add %e_0_6, %half : index
-    %yr_0_6 = index.add %mg_w, %ro_0_6 : index
-    %v_0_0_6 = vector.extract %r_a0_0[6] : vector<8xf32> -> f32
-    %h_0_0_6 = scalar.fptrunc %v_0_0_6 : f32 to f16
-    view.store %h_0_0_6, %y[%yr_0_6, %cn0] : f16, view<4096x512xf16>
-    %v_0_1_6 = vector.extract %r_a0_1[6] : vector<8xf32> -> f32
-    %h_0_1_6 = scalar.fptrunc %v_0_1_6 : f32 to f16
-    view.store %h_0_1_6, %y[%yr_0_6, %cn1] : f16, view<4096x512xf16>
-    %e_0_7 = index.constant 14 : index
-    %ro_0_7 = index.add %e_0_7, %half : index
-    %yr_0_7 = index.add %mg_w, %ro_0_7 : index
-    %v_0_0_7 = vector.extract %r_a0_0[7] : vector<8xf32> -> f32
-    %h_0_0_7 = scalar.fptrunc %v_0_0_7 : f32 to f16
-    view.store %h_0_0_7, %y[%yr_0_7, %cn0] : f16, view<4096x512xf16>
-    %v_0_1_7 = vector.extract %r_a0_1[7] : vector<8xf32> -> f32
-    %h_0_1_7 = scalar.fptrunc %v_0_1_7 : f32 to f16
-    view.store %h_0_1_7, %y[%yr_0_7, %cn1] : f16, view<4096x512xf16>
-    %e_1_0 = index.constant 0 : index
-    %ro_1_0 = index.add %e_1_0, %half : index
-    %yr_1_0 = index.add %mgw1, %ro_1_0 : index
-    %v_1_0_0 = vector.extract %r_a1_0[0] : vector<8xf32> -> f32
-    %h_1_0_0 = scalar.fptrunc %v_1_0_0 : f32 to f16
-    view.store %h_1_0_0, %y[%yr_1_0, %cn0] : f16, view<4096x512xf16>
-    %v_1_1_0 = vector.extract %r_a1_1[0] : vector<8xf32> -> f32
-    %h_1_1_0 = scalar.fptrunc %v_1_1_0 : f32 to f16
-    view.store %h_1_1_0, %y[%yr_1_0, %cn1] : f16, view<4096x512xf16>
-    %e_1_1 = index.constant 2 : index
-    %ro_1_1 = index.add %e_1_1, %half : index
-    %yr_1_1 = index.add %mgw1, %ro_1_1 : index
-    %v_1_0_1 = vector.extract %r_a1_0[1] : vector<8xf32> -> f32
-    %h_1_0_1 = scalar.fptrunc %v_1_0_1 : f32 to f16
-    view.store %h_1_0_1, %y[%yr_1_1, %cn0] : f16, view<4096x512xf16>
-    %v_1_1_1 = vector.extract %r_a1_1[1] : vector<8xf32> -> f32
-    %h_1_1_1 = scalar.fptrunc %v_1_1_1 : f32 to f16
-    view.store %h_1_1_1, %y[%yr_1_1, %cn1] : f16, view<4096x512xf16>
-    %e_1_2 = index.constant 4 : index
-    %ro_1_2 = index.add %e_1_2, %half : index
-    %yr_1_2 = index.add %mgw1, %ro_1_2 : index
-    %v_1_0_2 = vector.extract %r_a1_0[2] : vector<8xf32> -> f32
-    %h_1_0_2 = scalar.fptrunc %v_1_0_2 : f32 to f16
-    view.store %h_1_0_2, %y[%yr_1_2, %cn0] : f16, view<4096x512xf16>
-    %v_1_1_2 = vector.extract %r_a1_1[2] : vector<8xf32> -> f32
-    %h_1_1_2 = scalar.fptrunc %v_1_1_2 : f32 to f16
-    view.store %h_1_1_2, %y[%yr_1_2, %cn1] : f16, view<4096x512xf16>
-    %e_1_3 = index.constant 6 : index
-    %ro_1_3 = index.add %e_1_3, %half : index
-    %yr_1_3 = index.add %mgw1, %ro_1_3 : index
-    %v_1_0_3 = vector.extract %r_a1_0[3] : vector<8xf32> -> f32
-    %h_1_0_3 = scalar.fptrunc %v_1_0_3 : f32 to f16
-    view.store %h_1_0_3, %y[%yr_1_3, %cn0] : f16, view<4096x512xf16>
-    %v_1_1_3 = vector.extract %r_a1_1[3] : vector<8xf32> -> f32
-    %h_1_1_3 = scalar.fptrunc %v_1_1_3 : f32 to f16
-    view.store %h_1_1_3, %y[%yr_1_3, %cn1] : f16, view<4096x512xf16>
-    %e_1_4 = index.constant 8 : index
-    %ro_1_4 = index.add %e_1_4, %half : index
-    %yr_1_4 = index.add %mgw1, %ro_1_4 : index
-    %v_1_0_4 = vector.extract %r_a1_0[4] : vector<8xf32> -> f32
-    %h_1_0_4 = scalar.fptrunc %v_1_0_4 : f32 to f16
-    view.store %h_1_0_4, %y[%yr_1_4, %cn0] : f16, view<4096x512xf16>
-    %v_1_1_4 = vector.extract %r_a1_1[4] : vector<8xf32> -> f32
-    %h_1_1_4 = scalar.fptrunc %v_1_1_4 : f32 to f16
-    view.store %h_1_1_4, %y[%yr_1_4, %cn1] : f16, view<4096x512xf16>
-    %e_1_5 = index.constant 10 : index
-    %ro_1_5 = index.add %e_1_5, %half : index
-    %yr_1_5 = index.add %mgw1, %ro_1_5 : index
-    %v_1_0_5 = vector.extract %r_a1_0[5] : vector<8xf32> -> f32
-    %h_1_0_5 = scalar.fptrunc %v_1_0_5 : f32 to f16
-    view.store %h_1_0_5, %y[%yr_1_5, %cn0] : f16, view<4096x512xf16>
-    %v_1_1_5 = vector.extract %r_a1_1[5] : vector<8xf32> -> f32
-    %h_1_1_5 = scalar.fptrunc %v_1_1_5 : f32 to f16
-    view.store %h_1_1_5, %y[%yr_1_5, %cn1] : f16, view<4096x512xf16>
-    %e_1_6 = index.constant 12 : index
-    %ro_1_6 = index.add %e_1_6, %half : index
-    %yr_1_6 = index.add %mgw1, %ro_1_6 : index
-    %v_1_0_6 = vector.extract %r_a1_0[6] : vector<8xf32> -> f32
-    %h_1_0_6 = scalar.fptrunc %v_1_0_6 : f32 to f16
-    view.store %h_1_0_6, %y[%yr_1_6, %cn0] : f16, view<4096x512xf16>
-    %v_1_1_6 = vector.extract %r_a1_1[6] : vector<8xf32> -> f32
-    %h_1_1_6 = scalar.fptrunc %v_1_1_6 : f32 to f16
-    view.store %h_1_1_6, %y[%yr_1_6, %cn1] : f16, view<4096x512xf16>
-    %e_1_7 = index.constant 14 : index
-    %ro_1_7 = index.add %e_1_7, %half : index
-    %yr_1_7 = index.add %mgw1, %ro_1_7 : index
-    %v_1_0_7 = vector.extract %r_a1_0[7] : vector<8xf32> -> f32
-    %h_1_0_7 = scalar.fptrunc %v_1_0_7 : f32 to f16
-    view.store %h_1_0_7, %y[%yr_1_7, %cn0] : f16, view<4096x512xf16>
-    %v_1_1_7 = vector.extract %r_a1_1[7] : vector<8xf32> -> f32
-    %h_1_1_7 = scalar.fptrunc %v_1_1_7 : f32 to f16
-    view.store %h_1_1_7, %y[%yr_1_7, %cn1] : f16, view<4096x512xf16>
   }
   kernel.return
 }
@@ -194749,14 +194773,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_store2o = index.add %private, %left_apf_store2d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%left_apf_dense64_x, %w66bf, %left_apf_pref_t276, %left_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w67bf, %w68bf, %left_apf_pref_t280, %left_apf_pref_t284, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw0, %iw1, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw3, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw4, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw2, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw5, %iw6, %arena, %left_apf_store2o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw3, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw5, %iw6, %arena, %left_apf_store2o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw4, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w67bf, %w68bf, %left_apf_pref_t280, %left_apf_pref_t284, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw0, %iw1, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw2, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %left_apf_pref_t0, %left_apf_row, %left_apf_pref_t280, %left_apf_pref_t284, %arena, %left_apf_store0o, %left_apf_store1o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -194880,14 +194906,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_store2o = index.add %private, %right_apf_store2d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%right_apf_dense64_x, %w66bf, %right_apf_pref_t276, %right_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w67bf, %w68bf, %right_apf_pref_t280, %right_apf_pref_t284, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw0, %iw1, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw3, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw4, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw2, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw5, %iw6, %arena, %right_apf_store2o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw3, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw5, %iw6, %arena, %right_apf_store2o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw4, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w67bf, %w68bf, %right_apf_pref_t280, %right_apf_pref_t284, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw0, %iw1, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw2, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %right_apf_pref_t0, %right_apf_row, %right_apf_pref_t280, %right_apf_pref_t284, %arena, %right_apf_store0o, %right_apf_store1o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -195638,14 +195666,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_store13o = index.add %private, %left_apf_store13d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%left_apf_dense64_x, %w176bf, %left_apf_pref_t734, %left_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w177bf, %w178bf, %left_apf_pref_t738, %left_apf_pref_t742, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw7, %iw8, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw10, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw11, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw9, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw12, %iw13, %arena, %left_apf_store13o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw10, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw12, %iw13, %arena, %left_apf_store13o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw11, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w177bf, %w178bf, %left_apf_pref_t738, %left_apf_pref_t742, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw7, %iw8, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw9, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %left_apf_pref_t0, %left_apf_row, %left_apf_pref_t738, %left_apf_pref_t742, %arena, %left_apf_store11o, %left_apf_store12o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -195810,14 +195840,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_store13o = index.add %private, %right_apf_store13d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%right_apf_dense64_x, %w176bf, %right_apf_pref_t734, %right_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w177bf, %w178bf, %right_apf_pref_t738, %right_apf_pref_t742, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw7, %iw8, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw10, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw11, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw9, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw12, %iw13, %arena, %right_apf_store13o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw10, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw12, %iw13, %arena, %right_apf_store13o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw11, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w177bf, %w178bf, %right_apf_pref_t738, %right_apf_pref_t742, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw7, %iw8, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw9, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %right_apf_pref_t0, %right_apf_row, %right_apf_pref_t738, %right_apf_pref_t742, %arena, %right_apf_store11o, %right_apf_store12o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -196833,14 +196865,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_store24o = index.add %private, %left_apf_store24d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%left_apf_dense64_x, %w320bf, %left_apf_pref_t1332, %left_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w321bf, %w322bf, %left_apf_pref_t1336, %left_apf_pref_t1340, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw14, %iw15, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw17, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw18, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw16, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw19, %iw20, %arena, %left_apf_store24o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw17, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw19, %iw20, %arena, %left_apf_store24o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw18, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w321bf, %w322bf, %left_apf_pref_t1336, %left_apf_pref_t1340, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw14, %iw15, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw16, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %left_apf_pref_t0, %left_apf_row, %left_apf_pref_t1336, %left_apf_pref_t1340, %arena, %left_apf_store22o, %left_apf_store23o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -197005,14 +197039,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_store24o = index.add %private, %right_apf_store24d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%right_apf_dense64_x, %w320bf, %right_apf_pref_t1332, %right_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w321bf, %w322bf, %right_apf_pref_t1336, %right_apf_pref_t1340, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw14, %iw15, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw17, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw18, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw16, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw19, %iw20, %arena, %right_apf_store24o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw17, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw19, %iw20, %arena, %right_apf_store24o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw18, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w321bf, %w322bf, %right_apf_pref_t1336, %right_apf_pref_t1340, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw14, %iw15, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw16, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %right_apf_pref_t0, %right_apf_row, %right_apf_pref_t1336, %right_apf_pref_t1340, %arena, %right_apf_store22o, %right_apf_store23o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -198028,14 +198064,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_store35o = index.add %private, %left_apf_store35d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%left_apf_dense64_x, %w464bf, %left_apf_pref_t1930, %left_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w465bf, %w466bf, %left_apf_pref_t1934, %left_apf_pref_t1938, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw21, %iw22, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw24, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw25, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw23, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw26, %iw27, %arena, %left_apf_store35o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw24, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw26, %iw27, %arena, %left_apf_store35o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw25, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w465bf, %w466bf, %left_apf_pref_t1934, %left_apf_pref_t1938, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw21, %iw22, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw23, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %left_apf_pref_t0, %left_apf_row, %left_apf_pref_t1934, %left_apf_pref_t1938, %arena, %left_apf_store33o, %left_apf_store34o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -198200,14 +198238,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_store35o = index.add %private, %right_apf_store35d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%right_apf_dense64_x, %w464bf, %right_apf_pref_t1930, %right_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w465bf, %w466bf, %right_apf_pref_t1934, %right_apf_pref_t1938, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw21, %iw22, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw24, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw25, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw23, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw26, %iw27, %arena, %right_apf_store35o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw24, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw26, %iw27, %arena, %right_apf_store35o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw25, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w465bf, %w466bf, %right_apf_pref_t1934, %right_apf_pref_t1938, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw21, %iw22, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw23, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %right_apf_pref_t0, %right_apf_row, %right_apf_pref_t1934, %right_apf_pref_t1938, %arena, %right_apf_store33o, %right_apf_store34o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -199223,14 +199263,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_store46o = index.add %private, %left_apf_store46d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%left_apf_dense64_x, %w608bf, %left_apf_pref_t2528, %left_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w609bf, %w610bf, %left_apf_pref_t2532, %left_apf_pref_t2536, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw28, %iw29, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw31, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw32, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw30, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw33, %iw34, %arena, %left_apf_store46o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw31, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw33, %iw34, %arena, %left_apf_store46o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw32, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w609bf, %w610bf, %left_apf_pref_t2532, %left_apf_pref_t2536, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw28, %iw29, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw30, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %left_apf_pref_t0, %left_apf_row, %left_apf_pref_t2532, %left_apf_pref_t2536, %arena, %left_apf_store44o, %left_apf_store45o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -199395,14 +199437,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_store46o = index.add %private, %right_apf_store46d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%right_apf_dense64_x, %w608bf, %right_apf_pref_t2528, %right_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w609bf, %w610bf, %right_apf_pref_t2532, %right_apf_pref_t2536, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw28, %iw29, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw31, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw32, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw30, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw33, %iw34, %arena, %right_apf_store46o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw31, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw33, %iw34, %arena, %right_apf_store46o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw32, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w609bf, %w610bf, %right_apf_pref_t2532, %right_apf_pref_t2536, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw28, %iw29, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw30, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %right_apf_pref_t0, %right_apf_row, %right_apf_pref_t2532, %right_apf_pref_t2536, %arena, %right_apf_store44o, %right_apf_store45o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -200418,14 +200462,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_store57o = index.add %private, %left_apf_store57d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%left_apf_dense64_x, %w752bf, %left_apf_pref_t3126, %left_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w753bf, %w754bf, %left_apf_pref_t3130, %left_apf_pref_t3134, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw35, %iw36, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw38, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw39, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw37, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw40, %iw41, %arena, %left_apf_store57o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw38, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw40, %iw41, %arena, %left_apf_store57o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw39, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w753bf, %w754bf, %left_apf_pref_t3130, %left_apf_pref_t3134, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw35, %iw36, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw37, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %left_apf_pref_t0, %left_apf_row, %left_apf_pref_t3130, %left_apf_pref_t3134, %arena, %left_apf_store55o, %left_apf_store56o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -200590,14 +200636,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_store57o = index.add %private, %right_apf_store57d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%right_apf_dense64_x, %w752bf, %right_apf_pref_t3126, %right_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w753bf, %w754bf, %right_apf_pref_t3130, %right_apf_pref_t3134, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw35, %iw36, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw38, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw39, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw37, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw40, %iw41, %arena, %right_apf_store57o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw38, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw40, %iw41, %arena, %right_apf_store57o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw39, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w753bf, %w754bf, %right_apf_pref_t3130, %right_apf_pref_t3134, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw35, %iw36, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw37, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %right_apf_pref_t0, %right_apf_row, %right_apf_pref_t3130, %right_apf_pref_t3134, %arena, %right_apf_store55o, %right_apf_store56o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -201613,14 +201661,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_store68o = index.add %private, %left_apf_store68d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%left_apf_dense64_x, %w896bf, %left_apf_pref_t3724, %left_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w897bf, %w898bf, %left_apf_pref_t3728, %left_apf_pref_t3732, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw42, %iw43, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw45, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw46, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw44, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw47, %iw48, %arena, %left_apf_store68o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw45, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw47, %iw48, %arena, %left_apf_store68o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw46, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w897bf, %w898bf, %left_apf_pref_t3728, %left_apf_pref_t3732, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw42, %iw43, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw44, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %left_apf_pref_t0, %left_apf_row, %left_apf_pref_t3728, %left_apf_pref_t3732, %arena, %left_apf_store66o, %left_apf_store67o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -201785,14 +201835,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_store68o = index.add %private, %right_apf_store68d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%right_apf_dense64_x, %w896bf, %right_apf_pref_t3724, %right_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w897bf, %w898bf, %right_apf_pref_t3728, %right_apf_pref_t3732, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw42, %iw43, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw45, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw46, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw44, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw47, %iw48, %arena, %right_apf_store68o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw45, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw47, %iw48, %arena, %right_apf_store68o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw46, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w897bf, %w898bf, %right_apf_pref_t3728, %right_apf_pref_t3732, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw42, %iw43, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw44, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %right_apf_pref_t0, %right_apf_row, %right_apf_pref_t3728, %right_apf_pref_t3732, %arena, %right_apf_store66o, %right_apf_store67o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -202543,14 +202595,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_store79o = index.add %private, %left_apf_store79d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%left_apf_dense64_x, %w1006bf, %left_apf_pref_t4182, %left_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w1007bf, %w1008bf, %left_apf_pref_t4186, %left_apf_pref_t4190, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw49, %iw50, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw52, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw53, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw51, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw54, %iw55, %arena, %left_apf_store79o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%left_apf_dense64_x, %iw52, %left_apf_dsa_k, %left_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %left_apf_dsa_k, %iw54, %iw55, %arena, %left_apf_store79o, %left_apf_pref_t0, %left_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%left_apf_pref_t9, %iw53, %left_apf_dsa_w, %left_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%left_apf_dense64_x, %w1007bf, %w1008bf, %left_apf_pref_t4186, %left_apf_pref_t4190, %left_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%left_apf_pref_t9, %iw49, %iw50, %left_apf_pref_t11, %left_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%left_apf_pref_t11, %iw51, %left_apf_dsa_q, %left_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %left_apf_pref_t0, %left_apf_row, %left_apf_pref_t4186, %left_apf_pref_t4190, %arena, %left_apf_store77o, %left_apf_store78o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -202715,14 +202769,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_store79o = index.add %private, %right_apf_store79d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%right_apf_dense64_x, %w1006bf, %right_apf_pref_t4182, %right_apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w1007bf, %w1008bf, %right_apf_pref_t4186, %right_apf_pref_t4190, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw49, %iw50, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw52, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw53, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw51, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw54, %iw55, %arena, %right_apf_store79o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%right_apf_dense64_x, %iw52, %right_apf_dsa_k, %right_apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %right_apf_dsa_k, %iw54, %iw55, %arena, %right_apf_store79o, %right_apf_pref_t0, %right_apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%right_apf_pref_t9, %iw53, %right_apf_dsa_w, %right_apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%right_apf_dense64_x, %w1007bf, %w1008bf, %right_apf_pref_t4186, %right_apf_pref_t4190, %right_apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%right_apf_pref_t9, %iw49, %iw50, %right_apf_pref_t11, %right_apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%right_apf_pref_t11, %iw51, %right_apf_dsa_q, %right_apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %right_apf_pref_t0, %right_apf_row, %right_apf_pref_t4186, %right_apf_pref_t4190, %arena, %right_apf_store77o, %right_apf_store78o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -204030,14 +204086,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %apf_store2o = index.add %private, %apf_store2d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%apf_dense64_x, %w66bf, %apf_pref_t276, %apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w67bf, %w68bf, %apf_pref_t280, %apf_pref_t284, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw0, %iw1, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw3, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw4, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw2, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw5, %iw6, %arena, %apf_store2o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw3, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw5, %iw6, %arena, %apf_store2o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw4, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w67bf, %w68bf, %apf_pref_t280, %apf_pref_t284, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw0, %iw1, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw2, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %apf_pref_t0, %apf_row, %apf_pref_t280, %apf_pref_t284, %arena, %apf_store0o, %apf_store1o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -204512,14 +204570,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %apf_store13o = index.add %private, %apf_store13d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%apf_dense64_x, %w176bf, %apf_pref_t734, %apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w177bf, %w178bf, %apf_pref_t738, %apf_pref_t742, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw7, %iw8, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw10, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw11, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw9, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw12, %iw13, %arena, %apf_store13o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw10, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw12, %iw13, %arena, %apf_store13o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw11, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w177bf, %w178bf, %apf_pref_t738, %apf_pref_t742, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw7, %iw8, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw9, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %apf_pref_t0, %apf_row, %apf_pref_t738, %apf_pref_t742, %arena, %apf_store11o, %apf_store12o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -205132,14 +205192,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %apf_store24o = index.add %private, %apf_store24d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%apf_dense64_x, %w320bf, %apf_pref_t1332, %apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w321bf, %w322bf, %apf_pref_t1336, %apf_pref_t1340, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw14, %iw15, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw17, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw18, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw16, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw19, %iw20, %arena, %apf_store24o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw17, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw19, %iw20, %arena, %apf_store24o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw18, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w321bf, %w322bf, %apf_pref_t1336, %apf_pref_t1340, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw14, %iw15, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw16, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %apf_pref_t0, %apf_row, %apf_pref_t1336, %apf_pref_t1340, %arena, %apf_store22o, %apf_store23o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -205752,14 +205814,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %apf_store35o = index.add %private, %apf_store35d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%apf_dense64_x, %w464bf, %apf_pref_t1930, %apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w465bf, %w466bf, %apf_pref_t1934, %apf_pref_t1938, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw21, %iw22, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw24, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw25, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw23, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw26, %iw27, %arena, %apf_store35o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw24, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw26, %iw27, %arena, %apf_store35o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw25, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w465bf, %w466bf, %apf_pref_t1934, %apf_pref_t1938, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw21, %iw22, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw23, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %apf_pref_t0, %apf_row, %apf_pref_t1934, %apf_pref_t1938, %arena, %apf_store33o, %apf_store34o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -206372,14 +206436,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %apf_store46o = index.add %private, %apf_store46d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%apf_dense64_x, %w608bf, %apf_pref_t2528, %apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w609bf, %w610bf, %apf_pref_t2532, %apf_pref_t2536, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw28, %iw29, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw31, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw32, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw30, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw33, %iw34, %arena, %apf_store46o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw31, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw33, %iw34, %arena, %apf_store46o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw32, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w609bf, %w610bf, %apf_pref_t2532, %apf_pref_t2536, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw28, %iw29, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw30, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %apf_pref_t0, %apf_row, %apf_pref_t2532, %apf_pref_t2536, %arena, %apf_store44o, %apf_store45o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -206992,14 +207058,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %apf_store57o = index.add %private, %apf_store57d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%apf_dense64_x, %w752bf, %apf_pref_t3126, %apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w753bf, %w754bf, %apf_pref_t3130, %apf_pref_t3134, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw35, %iw36, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw38, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw39, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw37, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw40, %iw41, %arena, %apf_store57o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw38, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw40, %iw41, %arena, %apf_store57o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw39, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w753bf, %w754bf, %apf_pref_t3130, %apf_pref_t3134, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw35, %iw36, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw37, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %apf_pref_t0, %apf_row, %apf_pref_t3130, %apf_pref_t3134, %arena, %apf_store55o, %apf_store56o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -207612,14 +207680,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %apf_store68o = index.add %private, %apf_store68d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%apf_dense64_x, %w896bf, %apf_pref_t3724, %apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w897bf, %w898bf, %apf_pref_t3728, %apf_pref_t3732, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw42, %iw43, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw45, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw46, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw44, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw47, %iw48, %arena, %apf_store68o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw45, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw47, %iw48, %arena, %apf_store68o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw46, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w897bf, %w898bf, %apf_pref_t3728, %apf_pref_t3732, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw42, %iw43, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw44, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %apf_pref_t0, %apf_row, %apf_pref_t3728, %apf_pref_t3732, %arena, %apf_store66o, %apf_store67o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)
@@ -208094,14 +208164,16 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %apf_store79o = index.add %private, %apf_store79d : offset
   command.concurrent {
     kernel.launch @pp_linear_4096x3072_2048(%apf_dense64_x, %w1006bf, %apf_pref_t4182, %apf_tmeta) : (buffer, view<25165824xi8>, buffer, buffer)
-    kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w1007bf, %w1008bf, %apf_pref_t4186, %apf_pref_t4190, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
-  kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw49, %iw50, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw52, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw53, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
-  }
-  command.concurrent {
-  kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw51, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
-  kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw54, %iw55, %arena, %apf_store79o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+    command.serial {
+      kernel.launch @dsa2048_proj_k_slab(%apf_dense64_x, %iw52, %apf_dsa_k, %apf_tmeta) : (buffer, view<786432xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_knorm_m(%origins, %apf_dsa_k, %iw54, %iw55, %arena, %apf_store79o, %apf_pref_t0, %apf_row) : (buffer, buffer, view<256xi8>, view<256xi8>, buffer, offset, buffer, buffer)
+      kernel.launch @dsa2048_proj_weights(%apf_pref_t9, %iw53, %apf_dsa_w, %apf_tmeta) : (buffer, view<24576xi8>, buffer, buffer)
+      kernel.launch @pp_dsa_kv_256_packed(%apf_dense64_x, %w1007bf, %w1008bf, %apf_pref_t4186, %apf_pref_t4190, %apf_tmeta) : (buffer, view<1572864xi8>, view<1572864xi8>, buffer, buffer, buffer)
+    }
+    command.serial {
+      kernel.launch @dsa2048_proj_qnorm_pack(%apf_pref_t9, %iw49, %iw50, %apf_pref_t11, %apf_tmeta) : (buffer, view<6144xi8>, view<6144xi8>, buffer, buffer)
+      kernel.launch @dsa2048_proj_q_slab(%apf_pref_t11, %iw51, %apf_dsa_q, %apf_tmeta) : (buffer, view<3145728xi8>, buffer, buffer)
+    }
   }
   command.concurrent {
     kernel.launch @dsa2048_append_m(%origins, %apf_pref_t0, %apf_row, %apf_pref_t4186, %apf_pref_t4190, %arena, %apf_store77o, %apf_store78o) : (buffer, buffer, buffer, buffer, buffer, buffer, offset, offset)

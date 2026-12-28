@@ -42,6 +42,41 @@ def check_shared_scratch(src, width):
     assert len(pairs) == 16 * (4096 // width) + 28
 
 
+def check_projection_order(src, width):
+    # Each block must join before the next one can read Q, weights or normalized K.
+    blocks = re.findall(
+        r"^  command\.concurrent {\n(    kernel\.launch @pp_linear_4096x3072_2048\("
+        r"%(?:left_|right_)?apf_.+\n(?:    .+\n)+)  }\n"
+        r"  command\.concurrent {\n((?:    .+\n)+)  }\n"
+        r"  kernel\.launch @dsa2048_wmma_pack_m\(([^)]+)\)", src, re.M)
+    panels = ["left_apf", "right_apf"] * 8 + ["apf"] * 8
+    assert len(blocks) == len(panels), "missing prefill projection or scoring group"
+    slices = [f"dsa{width}_score_m", f"dsa{width}_select_k"] * (4096 // width)
+
+    def arguments(body, expected):
+        ops = re.sub(r"kernel\.launch @(\w+)\(.*", r"\1", body)
+        assert [line.strip() for line in ops.splitlines()] == expected, ops
+        return [args.split(", ") for args in re.findall(r"kernel\.launch @\w+\(([^)]+)\)", body)]
+
+    for panel, (projections, scoring, output) in zip(panels, blocks, strict=True):
+        prefix = "%" + panel + "_"
+        inputs = re.findall(r"%(?:left_|right_)?[av]pf_\w+", projections + scoring + output)
+        assert all(arg.startswith(prefix) for arg in inputs), panel
+        linear, k, knorm, weights, kv, qnorm, q = arguments(projections, [
+            "pp_linear_4096x3072_2048",
+            "command.serial {", "dsa2048_proj_k_slab", "dsa2048_proj_knorm_m",
+            "dsa2048_proj_weights", "pp_dsa_kv_256_packed", "}",
+            "command.serial {", "dsa2048_proj_qnorm_pack", "dsa2048_proj_q_slab", "}",
+        ])
+        append, *pairs = arguments(scoring, ["dsa2048_append_m", "command.serial {", *slices, "}"])
+        assert k[0] == kv[0] == linear[0] and linear[2] == output.split(", ")[3]
+        assert k[2] == knorm[1] == prefix + "dsa_k"
+        assert all(knorm[4:6] == score[5:7] for score in pairs[::2])
+        assert weights[0] == qnorm[0] != qnorm[3] and weights[2] == prefix + "dsa_w"
+        assert qnorm[3] == q[0] and q[2] == prefix + "dsa_q"
+        assert kv[3:5] == append[3:5] and knorm[6:8] == append[1:3]
+
+
 def check_graph(src):
     sizes = {name: int(size) for name, size in
              re.findall(r"(%\w+) = index.constant (\d+) : offset", src)}
@@ -81,6 +116,7 @@ def check_graph(src):
                                        (ids, "dsa_tk", 8192)):
                 assert views[name] == (prefix + base, start * stride, width * stride), name
     assert len(widths) == 1, "prefill paths disagree on slice width"
+    check_projection_order(src, width)
     if "%projection_slab_bytes" in sizes:
         check_shared_scratch(src, width)
     return width
