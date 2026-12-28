@@ -12930,7 +12930,6 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
     %o_sc5 = index.constant 960  : offset
     %o_sc6 = index.constant 1024 : offset
     %o_sc7 = index.constant 1088 : offset
-    %o_sc8 = index.constant 1104 : offset
     %gc_s      = buffer.view %sc_buf[%o0]    : buffer -> view<48xf32>
     %eg_last_s = buffer.view %sc_buf[%o_sc1] : buffer -> view<48xf32>
     %gc_eo     = buffer.view %sc_buf[%o_sc2] : buffer -> view<48xf32>
@@ -12939,19 +12938,11 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
     %gt_eo     = buffer.view %sc_buf[%o_sc5] : buffer -> view<16xf32>
     %egt_eo    = buffer.view %sc_buf[%o_sc6] : buffer -> view<16xf32>
     %sc_last   = buffer.view %sc_buf[%o_sc7] : buffer -> view<4xf32>
-    %zero_cell = buffer.view %sc_buf[%o_sc8] : buffer -> view<4xi32>
-    %is_tid0 = index.cmp eq, %tid, %k0 : index
-    scf.if %is_tid0 {
-      view.store %c0_i32, %zero_cell[%k0] : i32, view<4xi32>
-    }
-    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
-    %zero_lds_i32 = view.load %zero_cell[%k0] : view<4xi32> -> i32
 
     // ---- Wave & lane geometry ----
     %k11 = index.constant 11 : index
     %k12 = index.constant 12 : index
     %k15_w = index.constant 15 : index
-    %k256_kdt = index.constant 256 : index
     %k384 = index.constant 384 : index
     %is_w0_7  = index.cmp ult, %wave, %k8 : index
     %is_w8_15 = index.cmp uge, %wave, %k8 : index
@@ -12982,7 +12973,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
     %is_w7    = index.cmp eq, %wave, %k7 : index
     %w_lt7    = index.cmp ult, %wave, %k7 : index
     %is_vwave = scalar.andi %is_kh1, %w_lt7 : i1
-    // P2a+P2b+kdt wave guards on w8..15 (100% disjoint from P3 on w0..7!)
+    // P2a and P2b run on waves 8..15. P3 and the K transpose use waves 0..7.
     %w_sub8_r = index.sub %wave, %k8 : index
     %w_sub8_s = scf.select %is_w8_15, %w_sub8_r, %k0 : index
     %w_sub8   = index.assume %w_sub8_s [range(%w_sub8_s, 0, 7)] : index
@@ -13897,7 +13888,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
       // BARRIER 1 (end of P0)
       kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
 
-      // ==== P2a + P2b + P3 FUSED (4 barriers/chunk total — NO Barrier 2!!) ====
+      // P2a, P2b and P3 share a single barrier after the transpose.
       %zk0_3, %zk1_3, %zk2_3, %zq_3 = scf.if %is_w0_7 -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) {
       %p2_z8 = vector.splatf 0.0 : vector<8xf32>
       %p2_init = vector.fragment<init> %p2_z8 shape [%k16, %k16] : vector<8xf32>
@@ -14151,11 +14142,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T1h, %t_diag_view[%s_row1, %cc] : f16, view<48x24xf16>
           %s_oh2 = index.cmp eq, %cc, %k2 : index
           %s_init2 = scf.select %s_oh2, %c1_f, %z0f : f32
-          %s_db2 = scalar.bitcast %s_T0 : f32 to i32
-          %s_dz2 = scalar.andi %s_db2, %zero_lds_i32 : i32
-          %s_dx2 = index.cast %s_dz2 : i32 to index
-          %s_row2_a = index.add %sb_off, %k2 : index
-          %s_row2_raw = index.add %s_row2_a, %s_dx2 : index
+          %s_row2_raw = index.add %sb_off, %k2 : index
           %s_row2 = index.assume %s_row2_raw [range(%s_row2_raw, 0, 47)] : index
           %s_ae2_0 = view.load %a_diag_view[%s_row2, %k0] : view<48x16xf32> -> f32
           %s_ac2_0 = scalar.fmaf %s_ae2_0, %s_T0, %s_init2 : f32
@@ -14166,11 +14153,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T2h, %t_diag_view[%s_row2, %cc] : f16, view<48x24xf16>
           %s_oh3 = index.cmp eq, %cc, %k3 : index
           %s_init3 = scf.select %s_oh3, %c1_f, %z0f : f32
-          %s_db3 = scalar.bitcast %s_T1 : f32 to i32
-          %s_dz3 = scalar.andi %s_db3, %zero_lds_i32 : i32
-          %s_dx3 = index.cast %s_dz3 : i32 to index
-          %s_row3_a = index.add %sb_off, %k3 : index
-          %s_row3_raw = index.add %s_row3_a, %s_dx3 : index
+          %s_row3_raw = index.add %sb_off, %k3 : index
           %s_row3 = index.assume %s_row3_raw [range(%s_row3_raw, 0, 47)] : index
           %s_ae3_0 = view.load %a_diag_view[%s_row3, %k0] : view<48x16xf32> -> f32
           %s_ac3_0 = scalar.fmaf %s_ae3_0, %s_T0, %s_init3 : f32
@@ -14183,11 +14166,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T3h, %t_diag_view[%s_row3, %cc] : f16, view<48x24xf16>
           %s_oh4 = index.cmp eq, %cc, %k4 : index
           %s_init4 = scf.select %s_oh4, %c1_f, %z0f : f32
-          %s_db4 = scalar.bitcast %s_T2 : f32 to i32
-          %s_dz4 = scalar.andi %s_db4, %zero_lds_i32 : i32
-          %s_dx4 = index.cast %s_dz4 : i32 to index
-          %s_row4_a = index.add %sb_off, %k4 : index
-          %s_row4_raw = index.add %s_row4_a, %s_dx4 : index
+          %s_row4_raw = index.add %sb_off, %k4 : index
           %s_row4 = index.assume %s_row4_raw [range(%s_row4_raw, 0, 47)] : index
           %s_av4_0 = vector.load %a_diag_view[%s_row4, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae4_0 = vector.extract %s_av4_0[0] : vector<4xf32> -> f32
@@ -14203,11 +14182,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T4h, %t_diag_view[%s_row4, %cc] : f16, view<48x24xf16>
           %s_oh5 = index.cmp eq, %cc, %k5 : index
           %s_init5 = scf.select %s_oh5, %c1_f, %z0f : f32
-          %s_db5 = scalar.bitcast %s_T3 : f32 to i32
-          %s_dz5 = scalar.andi %s_db5, %zero_lds_i32 : i32
-          %s_dx5 = index.cast %s_dz5 : i32 to index
-          %s_row5_a = index.add %sb_off, %k5 : index
-          %s_row5_raw = index.add %s_row5_a, %s_dx5 : index
+          %s_row5_raw = index.add %sb_off, %k5 : index
           %s_row5 = index.assume %s_row5_raw [range(%s_row5_raw, 0, 47)] : index
           %s_av5_0 = vector.load %a_diag_view[%s_row5, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae5_0 = vector.extract %s_av5_0[0] : vector<4xf32> -> f32
@@ -14225,11 +14200,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T5h, %t_diag_view[%s_row5, %cc] : f16, view<48x24xf16>
           %s_oh6 = index.cmp eq, %cc, %k6 : index
           %s_init6 = scf.select %s_oh6, %c1_f, %z0f : f32
-          %s_db6 = scalar.bitcast %s_T4 : f32 to i32
-          %s_dz6 = scalar.andi %s_db6, %zero_lds_i32 : i32
-          %s_dx6 = index.cast %s_dz6 : i32 to index
-          %s_row6_a = index.add %sb_off, %k6 : index
-          %s_row6_raw = index.add %s_row6_a, %s_dx6 : index
+          %s_row6_raw = index.add %sb_off, %k6 : index
           %s_row6 = index.assume %s_row6_raw [range(%s_row6_raw, 0, 47)] : index
           %s_av6_0 = vector.load %a_diag_view[%s_row6, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae6_0 = vector.extract %s_av6_0[0] : vector<4xf32> -> f32
@@ -14249,11 +14220,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T6h, %t_diag_view[%s_row6, %cc] : f16, view<48x24xf16>
           %s_oh7 = index.cmp eq, %cc, %k7 : index
           %s_init7 = scf.select %s_oh7, %c1_f, %z0f : f32
-          %s_db7 = scalar.bitcast %s_T5 : f32 to i32
-          %s_dz7 = scalar.andi %s_db7, %zero_lds_i32 : i32
-          %s_dx7 = index.cast %s_dz7 : i32 to index
-          %s_row7_a = index.add %sb_off, %k7 : index
-          %s_row7_raw = index.add %s_row7_a, %s_dx7 : index
+          %s_row7_raw = index.add %sb_off, %k7 : index
           %s_row7 = index.assume %s_row7_raw [range(%s_row7_raw, 0, 47)] : index
           %s_av7_0 = vector.load %a_diag_view[%s_row7, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae7_0 = vector.extract %s_av7_0[0] : vector<4xf32> -> f32
@@ -14275,11 +14242,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T7h, %t_diag_view[%s_row7, %cc] : f16, view<48x24xf16>
           %s_oh8 = index.cmp eq, %cc, %k8 : index
           %s_init8 = scf.select %s_oh8, %c1_f, %z0f : f32
-          %s_db8 = scalar.bitcast %s_T6 : f32 to i32
-          %s_dz8 = scalar.andi %s_db8, %zero_lds_i32 : i32
-          %s_dx8 = index.cast %s_dz8 : i32 to index
-          %s_row8_a = index.add %sb_off, %k8 : index
-          %s_row8_raw = index.add %s_row8_a, %s_dx8 : index
+          %s_row8_raw = index.add %sb_off, %k8 : index
           %s_row8 = index.assume %s_row8_raw [range(%s_row8_raw, 0, 47)] : index
           %s_av8_0 = vector.load %a_diag_view[%s_row8, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae8_0 = vector.extract %s_av8_0[0] : vector<4xf32> -> f32
@@ -14304,11 +14267,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T8h, %t_diag_view[%s_row8, %cc] : f16, view<48x24xf16>
           %s_oh9 = index.cmp eq, %cc, %k9 : index
           %s_init9 = scf.select %s_oh9, %c1_f, %z0f : f32
-          %s_db9 = scalar.bitcast %s_T7 : f32 to i32
-          %s_dz9 = scalar.andi %s_db9, %zero_lds_i32 : i32
-          %s_dx9 = index.cast %s_dz9 : i32 to index
-          %s_row9_a = index.add %sb_off, %k9 : index
-          %s_row9_raw = index.add %s_row9_a, %s_dx9 : index
+          %s_row9_raw = index.add %sb_off, %k9 : index
           %s_row9 = index.assume %s_row9_raw [range(%s_row9_raw, 0, 47)] : index
           %s_av9_0 = vector.load %a_diag_view[%s_row9, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae9_0 = vector.extract %s_av9_0[0] : vector<4xf32> -> f32
@@ -14335,11 +14294,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T9h, %t_diag_view[%s_row9, %cc] : f16, view<48x24xf16>
           %s_oh10 = index.cmp eq, %cc, %k10 : index
           %s_init10 = scf.select %s_oh10, %c1_f, %z0f : f32
-          %s_db10 = scalar.bitcast %s_T8 : f32 to i32
-          %s_dz10 = scalar.andi %s_db10, %zero_lds_i32 : i32
-          %s_dx10 = index.cast %s_dz10 : i32 to index
-          %s_row10_a = index.add %sb_off, %k10 : index
-          %s_row10_raw = index.add %s_row10_a, %s_dx10 : index
+          %s_row10_raw = index.add %sb_off, %k10 : index
           %s_row10 = index.assume %s_row10_raw [range(%s_row10_raw, 0, 47)] : index
           %s_av10_0 = vector.load %a_diag_view[%s_row10, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae10_0 = vector.extract %s_av10_0[0] : vector<4xf32> -> f32
@@ -14368,11 +14323,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T10h, %t_diag_view[%s_row10, %cc] : f16, view<48x24xf16>
           %s_oh11 = index.cmp eq, %cc, %k11 : index
           %s_init11 = scf.select %s_oh11, %c1_f, %z0f : f32
-          %s_db11 = scalar.bitcast %s_T9 : f32 to i32
-          %s_dz11 = scalar.andi %s_db11, %zero_lds_i32 : i32
-          %s_dx11 = index.cast %s_dz11 : i32 to index
-          %s_row11_a = index.add %sb_off, %k11 : index
-          %s_row11_raw = index.add %s_row11_a, %s_dx11 : index
+          %s_row11_raw = index.add %sb_off, %k11 : index
           %s_row11 = index.assume %s_row11_raw [range(%s_row11_raw, 0, 47)] : index
           %s_av11_0 = vector.load %a_diag_view[%s_row11, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae11_0 = vector.extract %s_av11_0[0] : vector<4xf32> -> f32
@@ -14403,11 +14354,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T11h, %t_diag_view[%s_row11, %cc] : f16, view<48x24xf16>
           %s_oh12 = index.cmp eq, %cc, %k12 : index
           %s_init12 = scf.select %s_oh12, %c1_f, %z0f : f32
-          %s_db12 = scalar.bitcast %s_T10 : f32 to i32
-          %s_dz12 = scalar.andi %s_db12, %zero_lds_i32 : i32
-          %s_dx12 = index.cast %s_dz12 : i32 to index
-          %s_row12_a = index.add %sb_off, %k12 : index
-          %s_row12_raw = index.add %s_row12_a, %s_dx12 : index
+          %s_row12_raw = index.add %sb_off, %k12 : index
           %s_row12 = index.assume %s_row12_raw [range(%s_row12_raw, 0, 47)] : index
           %s_av12_0 = vector.load %a_diag_view[%s_row12, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae12_0 = vector.extract %s_av12_0[0] : vector<4xf32> -> f32
@@ -14441,11 +14388,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T12h, %t_diag_view[%s_row12, %cc] : f16, view<48x24xf16>
           %s_oh13 = index.cmp eq, %cc, %k13 : index
           %s_init13 = scf.select %s_oh13, %c1_f, %z0f : f32
-          %s_db13 = scalar.bitcast %s_T11 : f32 to i32
-          %s_dz13 = scalar.andi %s_db13, %zero_lds_i32 : i32
-          %s_dx13 = index.cast %s_dz13 : i32 to index
-          %s_row13_a = index.add %sb_off, %k13 : index
-          %s_row13_raw = index.add %s_row13_a, %s_dx13 : index
+          %s_row13_raw = index.add %sb_off, %k13 : index
           %s_row13 = index.assume %s_row13_raw [range(%s_row13_raw, 0, 47)] : index
           %s_av13_0 = vector.load %a_diag_view[%s_row13, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae13_0 = vector.extract %s_av13_0[0] : vector<4xf32> -> f32
@@ -14481,11 +14424,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T13h, %t_diag_view[%s_row13, %cc] : f16, view<48x24xf16>
           %s_oh14 = index.cmp eq, %cc, %k14 : index
           %s_init14 = scf.select %s_oh14, %c1_f, %z0f : f32
-          %s_db14 = scalar.bitcast %s_T12 : f32 to i32
-          %s_dz14 = scalar.andi %s_db14, %zero_lds_i32 : i32
-          %s_dx14 = index.cast %s_dz14 : i32 to index
-          %s_row14_a = index.add %sb_off, %k14 : index
-          %s_row14_raw = index.add %s_row14_a, %s_dx14 : index
+          %s_row14_raw = index.add %sb_off, %k14 : index
           %s_row14 = index.assume %s_row14_raw [range(%s_row14_raw, 0, 47)] : index
           %s_av14_0 = vector.load %a_diag_view[%s_row14, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae14_0 = vector.extract %s_av14_0[0] : vector<4xf32> -> f32
@@ -14523,11 +14462,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           view.store %s_T14h, %t_diag_view[%s_row14, %cc] : f16, view<48x24xf16>
           %s_oh15 = index.cmp eq, %cc, %k15 : index
           %s_init15 = scf.select %s_oh15, %c1_f, %z0f : f32
-          %s_db15 = scalar.bitcast %s_T13 : f32 to i32
-          %s_dz15 = scalar.andi %s_db15, %zero_lds_i32 : i32
-          %s_dx15 = index.cast %s_dz15 : i32 to index
-          %s_row15_a = index.add %sb_off, %k15 : index
-          %s_row15_raw = index.add %s_row15_a, %s_dx15 : index
+          %s_row15_raw = index.add %sb_off, %k15 : index
           %s_row15 = index.assume %s_row15_raw [range(%s_row15_raw, 0, 47)] : index
           %s_av15_0 = vector.load %a_diag_view[%s_row15, %k0] : view<48x16xf32> -> vector<4xf32>
           %s_ae15_0 = vector.extract %s_av15_0[0] : vector<4xf32> -> f32
@@ -14692,15 +14627,14 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
         %ko2_neg = vector.subf %ko2_z8, %ko2_d1 : vector<8xf32>
         vector.fragment.store<result> %ko2_neg, %a_off_view[%k32, %k0] shape [%k16, %k16] : vector<8xf32>, view<48x24xf16>
       }
-      scf.if %is_w8_15 {
-        %kdt_tid8_r = index.sub %tid, %k256_kdt : index
-        %kdt_tid8 = index.assume %kdt_tid8_r [range(%kdt_tid8_r, 0, 255)] : index
-        %kdt_half = index.div %kdt_tid8, %k128 : index
-        %kdt_dk_r = index.rem %kdt_tid8, %k128 : index
+      // Use waves 0..7 to transpose K while waves 8..15 finish the solve.
+      scf.if %is_w0_7 {
+        %kdt_half = index.div %tid, %k128 : index
+        %kdt_dk_r = index.rem %tid, %k128 : index
         %kdt_dk = index.assume %kdt_dk_r [range(%kdt_dk_r, 0, 127)] : index
         %kdt_qbeg = index.mul %kdt_half, %k3 : index
-        %kdt_qend = index.add %kdt_qbeg, %k3 : index
-        scf.for %q8 = [%kdt_qbeg to %kdt_qend step %k1] {
+        scf.for %q8_offset = [%k0 to %k3 step %k1] unroll {
+          %q8 = index.add %kdt_qbeg, %q8_offset : index
           %q8_base_r = index.mul %q8, %k8 : index
           %q8_base = index.assume %q8_base_r [range(%q8_base_r, 0, 40)] : index
           %ew = vector.load %eg_last_s[%q8_base] : view<48xf32> -> vector<8xf32>
@@ -14733,9 +14667,127 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
           vector.store %kdo, %kdt_view[%kdt_dk, %q8_base] : vector<8xf16>, view<128x56xf16>
         }
       }
-      // BARRIER 2 (end of fused P2+P3!)
+      // Start reading the next input tile before the state update.
+      %nx_ci = index.add %ci, %k1 : index
+      %nx_has = index.cmp ult, %nx_ci, %nchunks : index
+      %nx_c0_r = index.mul %nx_ci, %k16 : index
+      %nx_c0 = scf.select %nx_has, %nx_c0_r, %k0 : index
+      %nx_rem = index.sub %len, %nx_c0 : index
+      %nx_m_r = index.min %nx_rem, %k16 : index
+      %nx_m = scf.select %nx_has, %nx_m_r, %k0 : index
+      %nx_base = index.add %beg, %nx_c0 : index
+      %pfn_z4h = vector.splatf 0.0 : vector<4xf16>
+      %pfn_z2h = vector.splatf 0.0 : vector<2xf16>
+      %pfn_q0, %pfn_q1, %pfn_q2, %pfn_q3, %pfn_q4, %pfn_q5, %pfn_q6, %pfn_q7 = scf.if %is_kh0 -> (vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>) {
+        %pfn_ql0 = index.cmp ult, %k0, %nx_m : index
+        %pfn_qt0_r = index.add %nx_base, %k0 : index
+        %pfn_qt0_s = scf.select %pfn_ql0, %pfn_qt0_r, %beg : index
+        %pfn_qt0 = index.assume %pfn_qt0_s [ge(%pfn_qt0_s, 0), lt(%pfn_qt0_s, %n_tokens)] : index
+        %pfn_qi0 = index.madd %pfn_qt0, %pf_qk_st, %pf_qk_ch : index
+        %pfn_qx0 = vector.load %pf_qk_flat[%pfn_qi0] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
+        %pfn_ql1 = index.cmp ult, %k1, %nx_m : index
+        %pfn_qt1_r = index.add %nx_base, %k1 : index
+        %pfn_qt1_s = scf.select %pfn_ql1, %pfn_qt1_r, %beg : index
+        %pfn_qt1 = index.assume %pfn_qt1_s [ge(%pfn_qt1_s, 0), lt(%pfn_qt1_s, %n_tokens)] : index
+        %pfn_qi1 = index.madd %pfn_qt1, %pf_qk_st, %pf_qk_ch : index
+        %pfn_qx1 = vector.load %pf_qk_flat[%pfn_qi1] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
+        %pfn_ql2 = index.cmp ult, %k2, %nx_m : index
+        %pfn_qt2_r = index.add %nx_base, %k2 : index
+        %pfn_qt2_s = scf.select %pfn_ql2, %pfn_qt2_r, %beg : index
+        %pfn_qt2 = index.assume %pfn_qt2_s [ge(%pfn_qt2_s, 0), lt(%pfn_qt2_s, %n_tokens)] : index
+        %pfn_qi2 = index.madd %pfn_qt2, %pf_qk_st, %pf_qk_ch : index
+        %pfn_qx2 = vector.load %pf_qk_flat[%pfn_qi2] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
+        %pfn_ql3 = index.cmp ult, %k3, %nx_m : index
+        %pfn_qt3_r = index.add %nx_base, %k3 : index
+        %pfn_qt3_s = scf.select %pfn_ql3, %pfn_qt3_r, %beg : index
+        %pfn_qt3 = index.assume %pfn_qt3_s [ge(%pfn_qt3_s, 0), lt(%pfn_qt3_s, %n_tokens)] : index
+        %pfn_qi3 = index.madd %pfn_qt3, %pf_qk_st, %pf_qk_ch : index
+        %pfn_qx3 = vector.load %pf_qk_flat[%pfn_qi3] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
+        %pfn_ql4 = index.cmp ult, %k4, %nx_m : index
+        %pfn_qt4_r = index.add %nx_base, %k4 : index
+        %pfn_qt4_s = scf.select %pfn_ql4, %pfn_qt4_r, %beg : index
+        %pfn_qt4 = index.assume %pfn_qt4_s [ge(%pfn_qt4_s, 0), lt(%pfn_qt4_s, %n_tokens)] : index
+        %pfn_qi4 = index.madd %pfn_qt4, %pf_qk_st, %pf_qk_ch : index
+        %pfn_qx4 = vector.load %pf_qk_flat[%pfn_qi4] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
+        %pfn_ql5 = index.cmp ult, %k5, %nx_m : index
+        %pfn_qt5_r = index.add %nx_base, %k5 : index
+        %pfn_qt5_s = scf.select %pfn_ql5, %pfn_qt5_r, %beg : index
+        %pfn_qt5 = index.assume %pfn_qt5_s [ge(%pfn_qt5_s, 0), lt(%pfn_qt5_s, %n_tokens)] : index
+        %pfn_qi5 = index.madd %pfn_qt5, %pf_qk_st, %pf_qk_ch : index
+        %pfn_qx5 = vector.load %pf_qk_flat[%pfn_qi5] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
+        %pfn_ql6 = index.cmp ult, %k6, %nx_m : index
+        %pfn_qt6_r = index.add %nx_base, %k6 : index
+        %pfn_qt6_s = scf.select %pfn_ql6, %pfn_qt6_r, %beg : index
+        %pfn_qt6 = index.assume %pfn_qt6_s [ge(%pfn_qt6_s, 0), lt(%pfn_qt6_s, %n_tokens)] : index
+        %pfn_qi6 = index.madd %pfn_qt6, %pf_qk_st, %pf_qk_ch : index
+        %pfn_qx6 = vector.load %pf_qk_flat[%pfn_qi6] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
+        %pfn_ql7 = index.cmp ult, %k7, %nx_m : index
+        %pfn_qt7_r = index.add %nx_base, %k7 : index
+        %pfn_qt7_s = scf.select %pfn_ql7, %pfn_qt7_r, %beg : index
+        %pfn_qt7 = index.assume %pfn_qt7_s [ge(%pfn_qt7_s, 0), lt(%pfn_qt7_s, %n_tokens)] : index
+        %pfn_qi7 = index.madd %pfn_qt7, %pf_qk_st, %pf_qk_ch : index
+        %pfn_qx7 = vector.load %pf_qk_flat[%pfn_qi7] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
+        scf.yield %pfn_qx0, %pfn_qx1, %pfn_qx2, %pfn_qx3, %pfn_qx4, %pfn_qx5, %pfn_qx6, %pfn_qx7 : vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>
+      } else {
+        scf.yield %pfn_z4h, %pfn_z4h, %pfn_z4h, %pfn_z4h, %pfn_z4h, %pfn_z4h, %pfn_z4h, %pfn_z4h : vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>
+      }
+      %pfn_v0, %pfn_v1, %pfn_v2, %pfn_v3, %pfn_v4, %pfn_v5, %pfn_v6, %pfn_v7 = scf.if %is_vwave -> (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>) {
+        %pfn_vl0 = index.cmp ult, %k0, %nx_m : index
+        %pfn_vt0_r = index.add %nx_base, %k0 : index
+        %pfn_vt0_s = scf.select %pfn_vl0, %pfn_vt0_r, %beg : index
+        %pfn_vt0 = index.assume %pfn_vt0_s [ge(%pfn_vt0_s, 0), lt(%pfn_vt0_s, %n_tokens)] : index
+        %pfn_vx0 = vector.load %v_v[%pfn_vt0, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
+        %pfn_vl1 = index.cmp ult, %k1, %nx_m : index
+        %pfn_vt1_r = index.add %nx_base, %k1 : index
+        %pfn_vt1_s = scf.select %pfn_vl1, %pfn_vt1_r, %beg : index
+        %pfn_vt1 = index.assume %pfn_vt1_s [ge(%pfn_vt1_s, 0), lt(%pfn_vt1_s, %n_tokens)] : index
+        %pfn_vx1 = vector.load %v_v[%pfn_vt1, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
+        %pfn_vl2 = index.cmp ult, %k2, %nx_m : index
+        %pfn_vt2_r = index.add %nx_base, %k2 : index
+        %pfn_vt2_s = scf.select %pfn_vl2, %pfn_vt2_r, %beg : index
+        %pfn_vt2 = index.assume %pfn_vt2_s [ge(%pfn_vt2_s, 0), lt(%pfn_vt2_s, %n_tokens)] : index
+        %pfn_vx2 = vector.load %v_v[%pfn_vt2, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
+        %pfn_vl3 = index.cmp ult, %k3, %nx_m : index
+        %pfn_vt3_r = index.add %nx_base, %k3 : index
+        %pfn_vt3_s = scf.select %pfn_vl3, %pfn_vt3_r, %beg : index
+        %pfn_vt3 = index.assume %pfn_vt3_s [ge(%pfn_vt3_s, 0), lt(%pfn_vt3_s, %n_tokens)] : index
+        %pfn_vx3 = vector.load %v_v[%pfn_vt3, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
+        %pfn_vl4 = index.cmp ult, %k4, %nx_m : index
+        %pfn_vt4_r = index.add %nx_base, %k4 : index
+        %pfn_vt4_s = scf.select %pfn_vl4, %pfn_vt4_r, %beg : index
+        %pfn_vt4 = index.assume %pfn_vt4_s [ge(%pfn_vt4_s, 0), lt(%pfn_vt4_s, %n_tokens)] : index
+        %pfn_vx4 = vector.load %v_v[%pfn_vt4, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
+        %pfn_vl5 = index.cmp ult, %k5, %nx_m : index
+        %pfn_vt5_r = index.add %nx_base, %k5 : index
+        %pfn_vt5_s = scf.select %pfn_vl5, %pfn_vt5_r, %beg : index
+        %pfn_vt5 = index.assume %pfn_vt5_s [ge(%pfn_vt5_s, 0), lt(%pfn_vt5_s, %n_tokens)] : index
+        %pfn_vx5 = vector.load %v_v[%pfn_vt5, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
+        %pfn_vl6 = index.cmp ult, %k6, %nx_m : index
+        %pfn_vt6_r = index.add %nx_base, %k6 : index
+        %pfn_vt6_s = scf.select %pfn_vl6, %pfn_vt6_r, %beg : index
+        %pfn_vt6 = index.assume %pfn_vt6_s [ge(%pfn_vt6_s, 0), lt(%pfn_vt6_s, %n_tokens)] : index
+        %pfn_vx6 = vector.load %v_v[%pfn_vt6, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
+        %pfn_vl7 = index.cmp ult, %k7, %nx_m : index
+        %pfn_vt7_r = index.add %nx_base, %k7 : index
+        %pfn_vt7_s = scf.select %pfn_vl7, %pfn_vt7_r, %beg : index
+        %pfn_vt7 = index.assume %pfn_vt7_s [ge(%pfn_vt7_s, 0), lt(%pfn_vt7_s, %n_tokens)] : index
+        %pfn_vx7 = vector.load %v_v[%pfn_vt7, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
+        scf.yield %pfn_vx0, %pfn_vx1, %pfn_vx2, %pfn_vx3, %pfn_vx4, %pfn_vx5, %pfn_vx6, %pfn_vx7 : vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>
+      } else {
+        scf.yield %pfn_z2h, %pfn_z2h, %pfn_z2h, %pfn_z2h, %pfn_z2h, %pfn_z2h, %pfn_z2h, %pfn_z2h : vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>
+      }
+      // Finish reading K before P4 reuses its storage for df_t.
       kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
 
+      // Read the norm and gate while the state update is still pending.
+      %sn_vec_b = vector.load %sn_v[%sn_ch] : view<1536xbf16> -> vector<2xbf16>
+      %sn_vec = vector.extf %sn_vec_b : vector<2xbf16> to vector<2xf32>
+      %er0 = index.assume %wave [range(%wave, 0, 15)] : index
+      %elive0 = index.cmp ult, %er0, %m : index
+      %etok0_r = index.add %vbase_tok, %er0 : index
+      %etok0_s = scf.select %elive0, %etok0_r, %vbase_tok : index
+      %etok0 = index.assume %etok0_s [ge(%etok0_s, 0), lt(%etok0_s, %n_tokens)] : index
+      %ezr0 = vector.load %g_v[%etok0, %sn_ch] : view<4096x1536xf16> -> vector<2xf16>
       // ==== P4 + P5a (w0..3, vectorized *_eo loads!) ====
       scf.if %is_kh0 {
         %r0_base = index.add %k0, %lane_half : index
@@ -14875,123 +14927,7 @@ kernel.def export("nemo_gdp_pf") @nemo_gdp_pf() {
       // BARRIER 3 (end of P4+P5a)
       kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
 
-      // ==== P6 + UNCONDITIONAL hidden gate DRAM loads -> P5b ====
-      %nx_ci = index.add %ci, %k1 : index
-      %nx_has = index.cmp ult, %nx_ci, %nchunks : index
-      %nx_c0_r = index.mul %nx_ci, %k16 : index
-      %nx_c0 = scf.select %nx_has, %nx_c0_r, %k0 : index
-      %nx_rem = index.sub %len, %nx_c0 : index
-      %nx_m_r = index.min %nx_rem, %k16 : index
-      %nx_m = scf.select %nx_has, %nx_m_r, %k0 : index
-      %nx_base = index.add %beg, %nx_c0 : index
-      %pfn_z4h = vector.splatf 0.0 : vector<4xf16>
-      %pfn_z2h = vector.splatf 0.0 : vector<2xf16>
-      %pfn_q0, %pfn_q1, %pfn_q2, %pfn_q3, %pfn_q4, %pfn_q5, %pfn_q6, %pfn_q7 = scf.if %is_kh0 -> (vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>) {
-        %pfn_ql0 = index.cmp ult, %k0, %nx_m : index
-        %pfn_qt0_r = index.add %nx_base, %k0 : index
-        %pfn_qt0_s = scf.select %pfn_ql0, %pfn_qt0_r, %beg : index
-        %pfn_qt0 = index.assume %pfn_qt0_s [ge(%pfn_qt0_s, 0), lt(%pfn_qt0_s, %n_tokens)] : index
-        %pfn_qi0 = index.madd %pfn_qt0, %pf_qk_st, %pf_qk_ch : index
-        %pfn_qx0 = vector.load %pf_qk_flat[%pfn_qi0] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
-        %pfn_ql1 = index.cmp ult, %k1, %nx_m : index
-        %pfn_qt1_r = index.add %nx_base, %k1 : index
-        %pfn_qt1_s = scf.select %pfn_ql1, %pfn_qt1_r, %beg : index
-        %pfn_qt1 = index.assume %pfn_qt1_s [ge(%pfn_qt1_s, 0), lt(%pfn_qt1_s, %n_tokens)] : index
-        %pfn_qi1 = index.madd %pfn_qt1, %pf_qk_st, %pf_qk_ch : index
-        %pfn_qx1 = vector.load %pf_qk_flat[%pfn_qi1] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
-        %pfn_ql2 = index.cmp ult, %k2, %nx_m : index
-        %pfn_qt2_r = index.add %nx_base, %k2 : index
-        %pfn_qt2_s = scf.select %pfn_ql2, %pfn_qt2_r, %beg : index
-        %pfn_qt2 = index.assume %pfn_qt2_s [ge(%pfn_qt2_s, 0), lt(%pfn_qt2_s, %n_tokens)] : index
-        %pfn_qi2 = index.madd %pfn_qt2, %pf_qk_st, %pf_qk_ch : index
-        %pfn_qx2 = vector.load %pf_qk_flat[%pfn_qi2] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
-        %pfn_ql3 = index.cmp ult, %k3, %nx_m : index
-        %pfn_qt3_r = index.add %nx_base, %k3 : index
-        %pfn_qt3_s = scf.select %pfn_ql3, %pfn_qt3_r, %beg : index
-        %pfn_qt3 = index.assume %pfn_qt3_s [ge(%pfn_qt3_s, 0), lt(%pfn_qt3_s, %n_tokens)] : index
-        %pfn_qi3 = index.madd %pfn_qt3, %pf_qk_st, %pf_qk_ch : index
-        %pfn_qx3 = vector.load %pf_qk_flat[%pfn_qi3] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
-        %pfn_ql4 = index.cmp ult, %k4, %nx_m : index
-        %pfn_qt4_r = index.add %nx_base, %k4 : index
-        %pfn_qt4_s = scf.select %pfn_ql4, %pfn_qt4_r, %beg : index
-        %pfn_qt4 = index.assume %pfn_qt4_s [ge(%pfn_qt4_s, 0), lt(%pfn_qt4_s, %n_tokens)] : index
-        %pfn_qi4 = index.madd %pfn_qt4, %pf_qk_st, %pf_qk_ch : index
-        %pfn_qx4 = vector.load %pf_qk_flat[%pfn_qi4] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
-        %pfn_ql5 = index.cmp ult, %k5, %nx_m : index
-        %pfn_qt5_r = index.add %nx_base, %k5 : index
-        %pfn_qt5_s = scf.select %pfn_ql5, %pfn_qt5_r, %beg : index
-        %pfn_qt5 = index.assume %pfn_qt5_s [ge(%pfn_qt5_s, 0), lt(%pfn_qt5_s, %n_tokens)] : index
-        %pfn_qi5 = index.madd %pfn_qt5, %pf_qk_st, %pf_qk_ch : index
-        %pfn_qx5 = vector.load %pf_qk_flat[%pfn_qi5] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
-        %pfn_ql6 = index.cmp ult, %k6, %nx_m : index
-        %pfn_qt6_r = index.add %nx_base, %k6 : index
-        %pfn_qt6_s = scf.select %pfn_ql6, %pfn_qt6_r, %beg : index
-        %pfn_qt6 = index.assume %pfn_qt6_s [ge(%pfn_qt6_s, 0), lt(%pfn_qt6_s, %n_tokens)] : index
-        %pfn_qi6 = index.madd %pfn_qt6, %pf_qk_st, %pf_qk_ch : index
-        %pfn_qx6 = vector.load %pf_qk_flat[%pfn_qi6] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
-        %pfn_ql7 = index.cmp ult, %k7, %nx_m : index
-        %pfn_qt7_r = index.add %nx_base, %k7 : index
-        %pfn_qt7_s = scf.select %pfn_ql7, %pfn_qt7_r, %beg : index
-        %pfn_qt7 = index.assume %pfn_qt7_s [ge(%pfn_qt7_s, 0), lt(%pfn_qt7_s, %n_tokens)] : index
-        %pfn_qi7 = index.madd %pfn_qt7, %pf_qk_st, %pf_qk_ch : index
-        %pfn_qx7 = vector.load %pf_qk_flat[%pfn_qi7] : view<[%pf_qk_tot]xf16> -> vector<4xf16>
-        scf.yield %pfn_qx0, %pfn_qx1, %pfn_qx2, %pfn_qx3, %pfn_qx4, %pfn_qx5, %pfn_qx6, %pfn_qx7 : vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>
-      } else {
-        scf.yield %pfn_z4h, %pfn_z4h, %pfn_z4h, %pfn_z4h, %pfn_z4h, %pfn_z4h, %pfn_z4h, %pfn_z4h : vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16>
-      }
-      %pfn_v0, %pfn_v1, %pfn_v2, %pfn_v3, %pfn_v4, %pfn_v5, %pfn_v6, %pfn_v7 = scf.if %is_vwave -> (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>) {
-        %pfn_vl0 = index.cmp ult, %k0, %nx_m : index
-        %pfn_vt0_r = index.add %nx_base, %k0 : index
-        %pfn_vt0_s = scf.select %pfn_vl0, %pfn_vt0_r, %beg : index
-        %pfn_vt0 = index.assume %pfn_vt0_s [ge(%pfn_vt0_s, 0), lt(%pfn_vt0_s, %n_tokens)] : index
-        %pfn_vx0 = vector.load %v_v[%pfn_vt0, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
-        %pfn_vl1 = index.cmp ult, %k1, %nx_m : index
-        %pfn_vt1_r = index.add %nx_base, %k1 : index
-        %pfn_vt1_s = scf.select %pfn_vl1, %pfn_vt1_r, %beg : index
-        %pfn_vt1 = index.assume %pfn_vt1_s [ge(%pfn_vt1_s, 0), lt(%pfn_vt1_s, %n_tokens)] : index
-        %pfn_vx1 = vector.load %v_v[%pfn_vt1, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
-        %pfn_vl2 = index.cmp ult, %k2, %nx_m : index
-        %pfn_vt2_r = index.add %nx_base, %k2 : index
-        %pfn_vt2_s = scf.select %pfn_vl2, %pfn_vt2_r, %beg : index
-        %pfn_vt2 = index.assume %pfn_vt2_s [ge(%pfn_vt2_s, 0), lt(%pfn_vt2_s, %n_tokens)] : index
-        %pfn_vx2 = vector.load %v_v[%pfn_vt2, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
-        %pfn_vl3 = index.cmp ult, %k3, %nx_m : index
-        %pfn_vt3_r = index.add %nx_base, %k3 : index
-        %pfn_vt3_s = scf.select %pfn_vl3, %pfn_vt3_r, %beg : index
-        %pfn_vt3 = index.assume %pfn_vt3_s [ge(%pfn_vt3_s, 0), lt(%pfn_vt3_s, %n_tokens)] : index
-        %pfn_vx3 = vector.load %v_v[%pfn_vt3, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
-        %pfn_vl4 = index.cmp ult, %k4, %nx_m : index
-        %pfn_vt4_r = index.add %nx_base, %k4 : index
-        %pfn_vt4_s = scf.select %pfn_vl4, %pfn_vt4_r, %beg : index
-        %pfn_vt4 = index.assume %pfn_vt4_s [ge(%pfn_vt4_s, 0), lt(%pfn_vt4_s, %n_tokens)] : index
-        %pfn_vx4 = vector.load %v_v[%pfn_vt4, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
-        %pfn_vl5 = index.cmp ult, %k5, %nx_m : index
-        %pfn_vt5_r = index.add %nx_base, %k5 : index
-        %pfn_vt5_s = scf.select %pfn_vl5, %pfn_vt5_r, %beg : index
-        %pfn_vt5 = index.assume %pfn_vt5_s [ge(%pfn_vt5_s, 0), lt(%pfn_vt5_s, %n_tokens)] : index
-        %pfn_vx5 = vector.load %v_v[%pfn_vt5, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
-        %pfn_vl6 = index.cmp ult, %k6, %nx_m : index
-        %pfn_vt6_r = index.add %nx_base, %k6 : index
-        %pfn_vt6_s = scf.select %pfn_vl6, %pfn_vt6_r, %beg : index
-        %pfn_vt6 = index.assume %pfn_vt6_s [ge(%pfn_vt6_s, 0), lt(%pfn_vt6_s, %n_tokens)] : index
-        %pfn_vx6 = vector.load %v_v[%pfn_vt6, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
-        %pfn_vl7 = index.cmp ult, %k7, %nx_m : index
-        %pfn_vt7_r = index.add %nx_base, %k7 : index
-        %pfn_vt7_s = scf.select %pfn_vl7, %pfn_vt7_r, %beg : index
-        %pfn_vt7 = index.assume %pfn_vt7_s [ge(%pfn_vt7_s, 0), lt(%pfn_vt7_s, %n_tokens)] : index
-        %pfn_vx7 = vector.load %v_v[%pfn_vt7, %v_raw_ch] : view<4096x4608xf16> -> vector<2xf16>
-        scf.yield %pfn_vx0, %pfn_vx1, %pfn_vx2, %pfn_vx3, %pfn_vx4, %pfn_vx5, %pfn_vx6, %pfn_vx7 : vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>
-      } else {
-        scf.yield %pfn_z2h, %pfn_z2h, %pfn_z2h, %pfn_z2h, %pfn_z2h, %pfn_z2h, %pfn_z2h, %pfn_z2h : vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>
-      }
-      %sn_vec_b = vector.load %sn_v[%sn_ch] : view<1536xbf16> -> vector<2xbf16>
-      %sn_vec = vector.extf %sn_vec_b : vector<2xbf16> to vector<2xf32>
-      %er0 = index.assume %wave [range(%wave, 0, 15)] : index
-      %elive0 = index.cmp ult, %er0, %m : index
-      %etok0_r = index.add %vbase_tok, %er0 : index
-      %etok0_s = scf.select %elive0, %etok0_r, %vbase_tok : index
-      %etok0 = index.assume %etok0_s [ge(%etok0_s, 0), lt(%etok0_s, %n_tokens)] : index
-      %ezr0 = vector.load %g_v[%etok0, %sn_ch] : view<4096x1536xf16> -> vector<2xf16>
+      // P6 and P5b
       %sn0, %sn1, %sn2, %sn3 = scf.if %is_w0_7 -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) {
         %p6_df0_v = vector.load %df_t_view[%dv, %k0]  : view<64x56xf16> -> vector<16xf16>
         %p6_df1_v = vector.load %df_t_view[%dv, %k16] : view<64x56xf16> -> vector<16xf16>
