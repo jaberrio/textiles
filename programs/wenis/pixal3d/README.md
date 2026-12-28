@@ -11,7 +11,16 @@ Review the [Meta DINOv3 License](https://huggingface.co/facebook/dinov3-vitl16-p
 4. **Stage 1–4 — Pixal3D Flow DiTs + Shared SC-VAE Decoders:** 30-block BF16 Flow DiTs with 5-token global DINOv3 cross-attention + `proj_linear` pixel-aligned conditioning (8-wave BF16 WMMA GEMM + FlashAttention), feeding the shared F16 WMMA SS Decoder and 4-stage sparse SC-VAE Shape/Texture decoders (`512` and `1024` cascade).
 5. **Stage 5 — Native C++ O-Voxel Extraction & PBR Bake:** By default produces a compact, watertight, UV-mapped glTF 2.0 `.glb` (`~8 MiB`, 50,000 faces, 0 open / 0 non-manifold edges, baked `baseColorTexture`, `metallicRoughnessTexture`, and tangent-space `normalTexture` PNGs). Pass `raw=true` (or `target_faces=0`) for the untouched high-poly vertex-colored dual-grid `.glb`.
 
-## Prepare weights
+## Download the prepared package
+
+A ready-to-run package with all weights already prepared is available on Hugging Face at [`peonist-ai/pixal3d-loom`](https://huggingface.co/peonist-ai/pixal3d-loom) (accept the Meta DINOv3 license on the model page, then download with no PyTorch or conversion step):
+
+```bash
+hf auth login
+hf download peonist-ai/pixal3d-loom --local-dir "$HOME/models/pixal3d-pkg"
+```
+
+## Prepare weights (from upstream)
 
 Weights are never committed to this repository. Copy the package folder outside the repo and run `prepare_weights.py` (downloads all pinned upstream MIT/Apache-2.0/DINOv3 files, verifies SHA-256 on `naf_release.pth`, and builds the small channels-last `parameter/*.safetensors` helper files; the ~14 GB of Pixal3D BF16 DiTs, DINOv3, and F16 SC-VAE decoders load **zero-copy** untouched):
 
