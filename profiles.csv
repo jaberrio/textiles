@@ -1,0 +1,5 @@
+Commit,Step,32K GPU time (ms),Saved vs preceding step (ms),Chunk 1,Chunk 2,Chunk 3,Chunk 4,GDP summed (ms),Index Q summed (ms),K/V summed (ms)
+7232d775220ec8efb3d360ec318a24ab157c9e78,Main,10097.166,,2471.442,2509.937,2535.707,2580.08,974.911,56.399,99.749
+04594f50be91c8ff9067488896893ebd936fde20,reschedule the recurrent prefill scan,10023.675,73.491,2452.15,2491.014,2518.317,2562.194,897.759,56.149,100.302
+4ec4d915449e56718121d201ce02f75eb86b4d9d,tile and overlap sparse prefill projections,9986.933,36.742,2442.686,2479.943,2509.64,2554.664,897.806,40.438,32.752
+c52d8c318e52d19d13dde156131fe781fac32fdd,trim residual grids during prefill overlap,9959.615,27.318,2437.631,2472.431,2502.371,2547.182,898.36,40.065,32.628
