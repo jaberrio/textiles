@@ -10,7 +10,16 @@ Review the [Meta DINOv3 License](https://huggingface.co/facebook/dinov3-vitl16-p
 3. **Stage 1–4 — Pixal3D MV Flow DiTs + Shared SC-VAE Decoders:** 4 × 1.3B BF16 multi-view Flow DiTs (`ss`, `shape_512`, `shape_1024`, `tex_1024`, 30 blocks, 8-wave `gfx1151` WMMA GEMM + FlashAttention) feeding the shared F16 SS Decoder and 4-stage sparse SC-VAE Shape/Texture decoders (`512` and `1024` cascade).
 4. **Stage 5 — Native C++ O-Voxel Extraction & PBR Bake:** Emits a compact, watertight, UV-mapped glTF 2.0 `.glb` (`~8 MiB`, ~50k faces, 0 open / 0 non-manifold edges, baked `baseColorTexture`, `metallicRoughnessTexture`, and tangent-space `normalTexture` PNGs) by default, or the untouched high-poly dual-grid `.glb` with `raw=true` / `target_faces=0`.
 
-## Prepare weights
+## Download the prepared package
+
+A ready-to-run package with all weights already prepared is available on Hugging Face at [`peonist-ai/pixal3d-mv-loom`](https://huggingface.co/peonist-ai/pixal3d-mv-loom) (accept the Meta DINOv3 license on the model page, then download with no PyTorch or conversion step):
+
+```bash
+hf auth login
+hf download peonist-ai/pixal3d-mv-loom --local-dir "$HOME/models/pixal3d-mv-pkg"
+```
+
+## Prepare weights (from upstream)
 
 Weights are never committed to this repository. Copy the package folder outside the repo and run `prepare_weights.py` (downloads the 4 MIT `TencentARC/Pixal3D` MV checkpoints one shard at a time, converts them to BF16 `~11.0 GB` and deletes each temporary FP32 download immediately, downloads pinned MIT/Apache-2.0/DINOv3 shared models, verifies SHA-256 on `naf_release.pth`, and prepares the 4 compact `parameter/*.safetensors` helper files):
 
