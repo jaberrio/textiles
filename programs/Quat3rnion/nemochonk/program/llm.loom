@@ -2871,277 +2871,15 @@ kernel.def export("pp_res_write_both") @pp_res_write_both() {
 }
 // Limit the number of workgroups in residual kernels that run beside a projection.
 // The first and last variants partition the rows at 2240. Each writer has its own stride.
-kernel.def export("pp_res_write_both_g18") @pp_res_write_both_g18() {
-  %groups = index.constant 18 : index
+kernel.def export("pp_res_write_both_g12") @pp_res_write_both_g12() {
+  %groups = index.constant 12 : index
   %threads = index.constant 256 : index
   %c1 = index.constant 1 : index
   kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
 } launch(%buf_h: buffer, %buf_x: buffer, %buf_w: buffer, %buf_d: buffer, %buf_r: buffer, %buf_norm: buffer, %buf_dst: buffer, %buf_pack: buffer, %buf_meta: buffer) {
   %o = index.constant 0 : offset
   %first_row = kernel.workgroup.id<x> : index
-  %stride_rows = index.constant 18 : index
-  %max_rows = index.constant 4096 : index
-  %tid = kernel.workitem.id<x> : index
-  %meta = buffer.view %buf_meta[%o] : buffer -> view<6xi32>
-  %length = view.load %meta[4] : view<6xi32> -> i32
-  %c64 = index.constant 64 : index
-  %h = buffer.view %buf_h[%o] : buffer -> view<4096x3x3072xf32>
-  %x = buffer.view %buf_x[%o] : buffer -> view<4096x3072xf32>
-  %w = buffer.view %buf_w[%o] : buffer -> view<3xbf16>
-  %d = buffer.view %buf_d[%o] : buffer -> view<3xbf16>
-  %r = buffer.view %buf_r[%o] : buffer -> view<3xbf16>
-  %norm = buffer.view %buf_norm[%o] : buffer -> view<3072xbf16>
-  %dst = buffer.view %buf_dst[%o] : buffer -> view<4096x3072xf32>
-  %pack = buffer.view %buf_pack[%o] : buffer -> view<8x192x512x16xbf16>
-  %c512 = index.constant 512 : index
-  %c0f = scalar.constant 0.0 : f32
-  %c1f = scalar.constant 1.0 : f32
-  %c2f = scalar.constant 2.0 : f32
-  %discount = scalar.constant 0.1 : f32
-  %width = scalar.constant 3072.0 : f32
-  %eps = scalar.constant 1.0e-5 : f32
-  %r0b = view.load %r[0] : view<3xbf16> -> bf16
-  %r0v = scalar.extf %r0b : bf16 to f32
-  %r0abs = scalar.absf %r0v : f32
-  %r0neg = scalar.negf %r0abs : f32
-  %r0e = scalar.expf<afn> %r0neg : f32
-  %r0pos = scalar.cmpf oge, %r0v, %c0f : f32
-  %r0num = scf.select %r0pos, %c1f, %r0e : f32
-  %r0den = scalar.addf %c1f, %r0e : f32
-  %r0 = scalar.divf %r0num, %r0den : f32
-  %w0b = view.load %w[0] : view<3xbf16> -> bf16
-  %w0v = scalar.extf %w0b : bf16 to f32
-  %w0abs = scalar.absf %w0v : f32
-  %w0neg = scalar.negf %w0abs : f32
-  %w0e = scalar.expf<afn> %w0neg : f32
-  %w0pos = scalar.cmpf oge, %w0v, %c0f : f32
-  %w0num = scf.select %w0pos, %c1f, %w0e : f32
-  %w0den = scalar.addf %c1f, %w0e : f32
-  %w0 = scalar.divf %w0num, %w0den : f32
-  %d0b = view.load %d[0] : view<3xbf16> -> bf16
-  %d0v = scalar.extf %d0b : bf16 to f32
-  %d0abs = scalar.absf %d0v : f32
-  %d0neg = scalar.negf %d0abs : f32
-  %d0e = scalar.expf<afn> %d0neg : f32
-  %d0pos = scalar.cmpf ole, %d0v, %c0f : f32
-  %d0num = scf.select %d0pos, %c1f, %d0e : f32
-  %d0den = scalar.addf %c1f, %d0e : f32
-  %d0 = scalar.divf %d0num, %d0den : f32
-  %loss0 = scalar.mulf %discount, %d0 : f32
-  %keep0 = scalar.subf %c1f, %loss0 : f32
-  %gain0 = scalar.mulf %c2f, %w0 : f32
-  %vkeep0 = vector.splat %keep0 : vector<4xf32>
-  %vgain0 = vector.splat %gain0 : vector<4xf32>
-  %vr0 = vector.splat %r0 : vector<4xf32>
-  %r1b = view.load %r[1] : view<3xbf16> -> bf16
-  %r1v = scalar.extf %r1b : bf16 to f32
-  %r1abs = scalar.absf %r1v : f32
-  %r1neg = scalar.negf %r1abs : f32
-  %r1e = scalar.expf<afn> %r1neg : f32
-  %r1pos = scalar.cmpf oge, %r1v, %c0f : f32
-  %r1num = scf.select %r1pos, %c1f, %r1e : f32
-  %r1den = scalar.addf %c1f, %r1e : f32
-  %r1 = scalar.divf %r1num, %r1den : f32
-  %w1b = view.load %w[1] : view<3xbf16> -> bf16
-  %w1v = scalar.extf %w1b : bf16 to f32
-  %w1abs = scalar.absf %w1v : f32
-  %w1neg = scalar.negf %w1abs : f32
-  %w1e = scalar.expf<afn> %w1neg : f32
-  %w1pos = scalar.cmpf oge, %w1v, %c0f : f32
-  %w1num = scf.select %w1pos, %c1f, %w1e : f32
-  %w1den = scalar.addf %c1f, %w1e : f32
-  %w1 = scalar.divf %w1num, %w1den : f32
-  %d1b = view.load %d[1] : view<3xbf16> -> bf16
-  %d1v = scalar.extf %d1b : bf16 to f32
-  %d1abs = scalar.absf %d1v : f32
-  %d1neg = scalar.negf %d1abs : f32
-  %d1e = scalar.expf<afn> %d1neg : f32
-  %d1pos = scalar.cmpf ole, %d1v, %c0f : f32
-  %d1num = scf.select %d1pos, %c1f, %d1e : f32
-  %d1den = scalar.addf %c1f, %d1e : f32
-  %d1 = scalar.divf %d1num, %d1den : f32
-  %loss1 = scalar.mulf %discount, %d1 : f32
-  %keep1 = scalar.subf %c1f, %loss1 : f32
-  %gain1 = scalar.mulf %c2f, %w1 : f32
-  %vkeep1 = vector.splat %keep1 : vector<4xf32>
-  %vgain1 = vector.splat %gain1 : vector<4xf32>
-  %vr1 = vector.splat %r1 : vector<4xf32>
-  %r2b = view.load %r[2] : view<3xbf16> -> bf16
-  %r2v = scalar.extf %r2b : bf16 to f32
-  %r2abs = scalar.absf %r2v : f32
-  %r2neg = scalar.negf %r2abs : f32
-  %r2e = scalar.expf<afn> %r2neg : f32
-  %r2pos = scalar.cmpf oge, %r2v, %c0f : f32
-  %r2num = scf.select %r2pos, %c1f, %r2e : f32
-  %r2den = scalar.addf %c1f, %r2e : f32
-  %r2 = scalar.divf %r2num, %r2den : f32
-  %w2b = view.load %w[2] : view<3xbf16> -> bf16
-  %w2v = scalar.extf %w2b : bf16 to f32
-  %w2abs = scalar.absf %w2v : f32
-  %w2neg = scalar.negf %w2abs : f32
-  %w2e = scalar.expf<afn> %w2neg : f32
-  %w2pos = scalar.cmpf oge, %w2v, %c0f : f32
-  %w2num = scf.select %w2pos, %c1f, %w2e : f32
-  %w2den = scalar.addf %c1f, %w2e : f32
-  %w2 = scalar.divf %w2num, %w2den : f32
-  %d2b = view.load %d[2] : view<3xbf16> -> bf16
-  %d2v = scalar.extf %d2b : bf16 to f32
-  %d2abs = scalar.absf %d2v : f32
-  %d2neg = scalar.negf %d2abs : f32
-  %d2e = scalar.expf<afn> %d2neg : f32
-  %d2pos = scalar.cmpf ole, %d2v, %c0f : f32
-  %d2num = scf.select %d2pos, %c1f, %d2e : f32
-  %d2den = scalar.addf %c1f, %d2e : f32
-  %d2 = scalar.divf %d2num, %d2den : f32
-  %loss2 = scalar.mulf %discount, %d2 : f32
-  %keep2 = scalar.subf %c1f, %loss2 : f32
-  %gain2 = scalar.mulf %c2f, %w2 : f32
-  %vkeep2 = vector.splat %keep2 : vector<4xf32>
-  %vgain2 = vector.splat %gain2 : vector<4xf32>
-  %vr2 = vector.splat %r2 : vector<4xf32>
-  %c4 = index.constant 4 : index
-  %c256 = index.constant 256 : index
-  %c512i = index.constant 512 : index
-  %vidx0 = index.assume %tid [range(%tid, 0, 255)] : index
-  %vidx1 = index.add %vidx0, %c256 : index
-  %vidx2 = index.add %vidx0, %c512i : index
-  %col0 = index.mul %vidx0, %c4 : index
-  %col1 = index.mul %vidx1, %c4 : index
-  %col2 = index.mul %vidx2, %c4 : index
-  %sl0 = index.div %vidx0, %c4 : index
-  %s4_0 = index.rem %vidx0, %c4 : index
-  %c16_0 = index.mul %s4_0, %c4 : index
-  %sl1 = index.div %vidx1, %c4 : index
-  %s4_1 = index.rem %vidx1, %c4 : index
-  %c16_1 = index.mul %s4_1, %c4 : index
-  %sl2 = index.div %vidx2, %c4 : index
-  %s4_2 = index.rem %vidx2, %c4 : index
-  %c16_2 = index.mul %s4_2, %c4 : index
-  scf.for %row = [%first_row to %max_rows step %stride_rows] {
-    %tile = index.div %row, %c64 : index
-    %tile_first = index.mul %tile, %c64 : index
-    %first_i = index.cast %tile_first : index to i32
-    %active = scalar.cmpi slt, %first_i, %length : i32
-    scf.if %active {
-      %slab = index.div %row, %c512 : index
-      %r_in_slab = index.rem %row, %c512 : index
-
-
-
-
-
-
-
-
-
-      %xa0 = vector.load %x[%row, %col0] : view<4096x3072xf32> -> vector<4xf32>
-      %old0_0 = vector.load %h[%row, 0, %col0] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav0_0 = vector.mulf %old0_0, %vkeep0 : vector<4xf32>
-      %add0_0 = vector.mulf %xa0, %vgain0 : vector<4xf32>
-      %new0_0 = vector.addf %sav0_0, %add0_0 : vector<4xf32>
-      vector.store %new0_0, %h[%row, 0, %col0] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp0_0 = vector.mulf %new0_0, %vr0 : vector<4xf32>
-      %old0_1 = vector.load %h[%row, 1, %col0] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav0_1 = vector.mulf %old0_1, %vkeep1 : vector<4xf32>
-      %add0_1 = vector.mulf %xa0, %vgain1 : vector<4xf32>
-      %new0_1 = vector.addf %sav0_1, %add0_1 : vector<4xf32>
-      vector.store %new0_1, %h[%row, 1, %col0] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp0_1 = vector.mulf %new0_1, %vr1 : vector<4xf32>
-      %old0_2 = vector.load %h[%row, 2, %col0] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav0_2 = vector.mulf %old0_2, %vkeep2 : vector<4xf32>
-      %add0_2 = vector.mulf %xa0, %vgain2 : vector<4xf32>
-      %new0_2 = vector.addf %sav0_2, %add0_2 : vector<4xf32>
-      vector.store %new0_2, %h[%row, 2, %col0] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp0_2 = vector.mulf %new0_2, %vr2 : vector<4xf32>
-      %rpair0 = vector.addf %rp0_0, %rp0_1 : vector<4xf32>
-      %rval0 = vector.addf %rpair0, %rp0_2 : vector<4xf32>
-      %rsq0 = vector.mulf %rval0, %rval0 : vector<4xf32>
-      %xa1 = vector.load %x[%row, %col1] : view<4096x3072xf32> -> vector<4xf32>
-      %old1_0 = vector.load %h[%row, 0, %col1] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav1_0 = vector.mulf %old1_0, %vkeep0 : vector<4xf32>
-      %add1_0 = vector.mulf %xa1, %vgain0 : vector<4xf32>
-      %new1_0 = vector.addf %sav1_0, %add1_0 : vector<4xf32>
-      vector.store %new1_0, %h[%row, 0, %col1] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp1_0 = vector.mulf %new1_0, %vr0 : vector<4xf32>
-      %old1_1 = vector.load %h[%row, 1, %col1] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav1_1 = vector.mulf %old1_1, %vkeep1 : vector<4xf32>
-      %add1_1 = vector.mulf %xa1, %vgain1 : vector<4xf32>
-      %new1_1 = vector.addf %sav1_1, %add1_1 : vector<4xf32>
-      vector.store %new1_1, %h[%row, 1, %col1] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp1_1 = vector.mulf %new1_1, %vr1 : vector<4xf32>
-      %old1_2 = vector.load %h[%row, 2, %col1] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav1_2 = vector.mulf %old1_2, %vkeep2 : vector<4xf32>
-      %add1_2 = vector.mulf %xa1, %vgain2 : vector<4xf32>
-      %new1_2 = vector.addf %sav1_2, %add1_2 : vector<4xf32>
-      vector.store %new1_2, %h[%row, 2, %col1] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp1_2 = vector.mulf %new1_2, %vr2 : vector<4xf32>
-      %rpair1 = vector.addf %rp1_0, %rp1_1 : vector<4xf32>
-      %rval1 = vector.addf %rpair1, %rp1_2 : vector<4xf32>
-      %rsq1 = vector.mulf %rval1, %rval1 : vector<4xf32>
-      %xa2 = vector.load %x[%row, %col2] : view<4096x3072xf32> -> vector<4xf32>
-      %old2_0 = vector.load %h[%row, 0, %col2] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav2_0 = vector.mulf %old2_0, %vkeep0 : vector<4xf32>
-      %add2_0 = vector.mulf %xa2, %vgain0 : vector<4xf32>
-      %new2_0 = vector.addf %sav2_0, %add2_0 : vector<4xf32>
-      vector.store %new2_0, %h[%row, 0, %col2] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp2_0 = vector.mulf %new2_0, %vr0 : vector<4xf32>
-      %old2_1 = vector.load %h[%row, 1, %col2] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav2_1 = vector.mulf %old2_1, %vkeep1 : vector<4xf32>
-      %add2_1 = vector.mulf %xa2, %vgain1 : vector<4xf32>
-      %new2_1 = vector.addf %sav2_1, %add2_1 : vector<4xf32>
-      vector.store %new2_1, %h[%row, 1, %col2] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp2_1 = vector.mulf %new2_1, %vr1 : vector<4xf32>
-      %old2_2 = vector.load %h[%row, 2, %col2] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav2_2 = vector.mulf %old2_2, %vkeep2 : vector<4xf32>
-      %add2_2 = vector.mulf %xa2, %vgain2 : vector<4xf32>
-      %new2_2 = vector.addf %sav2_2, %add2_2 : vector<4xf32>
-      vector.store %new2_2, %h[%row, 2, %col2] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp2_2 = vector.mulf %new2_2, %vr2 : vector<4xf32>
-      %rpair2 = vector.addf %rp2_0, %rp2_1 : vector<4xf32>
-      %rval2 = vector.addf %rpair2, %rp2_2 : vector<4xf32>
-      %rsq2 = vector.mulf %rval2, %rval2 : vector<4xf32>
-      %rsq01 = vector.addf %rsq0, %rsq1 : vector<4xf32>
-      %rsqall = vector.addf %rsq01, %rsq2 : vector<4xf32>
-      %racc = vector.reduce<addf> %rsqall, %c0f : vector<4xf32>, f32
-      %rsum = kernel.workgroup.reduce<addf> %racc : f32
-      %rmean = scalar.divf %rsum, %width : f32
-      %rbiased = scalar.addf %rmean, %eps : f32
-      %rinv = scalar.rsqrtf %rbiased : f32
-      %vrinv = vector.splat %rinv : vector<4xf32>
-      %nb0 = vector.load %norm[%col0] : view<3072xbf16> -> vector<4xbf16>
-      %nw0 = vector.extf %nb0 : vector<4xbf16> to vector<4xf32>
-      %rsc0 = vector.mulf %rval0, %vrinv : vector<4xf32>
-      %rout0 = vector.mulf %rsc0, %nw0 : vector<4xf32>
-      vector.store %rout0, %dst[%row, %col0] : vector<4xf32>, view<4096x3072xf32>
-      %rb0 = vector.fptrunc %rout0 : vector<4xf32> to vector<4xbf16>
-      vector.store %rb0, %pack[%slab, %sl0, %r_in_slab, %c16_0] : vector<4xbf16>, view<8x192x512x16xbf16>
-      %nb1 = vector.load %norm[%col1] : view<3072xbf16> -> vector<4xbf16>
-      %nw1 = vector.extf %nb1 : vector<4xbf16> to vector<4xf32>
-      %rsc1 = vector.mulf %rval1, %vrinv : vector<4xf32>
-      %rout1 = vector.mulf %rsc1, %nw1 : vector<4xf32>
-      vector.store %rout1, %dst[%row, %col1] : vector<4xf32>, view<4096x3072xf32>
-      %rb1 = vector.fptrunc %rout1 : vector<4xf32> to vector<4xbf16>
-      vector.store %rb1, %pack[%slab, %sl1, %r_in_slab, %c16_1] : vector<4xbf16>, view<8x192x512x16xbf16>
-      %nb2 = vector.load %norm[%col2] : view<3072xbf16> -> vector<4xbf16>
-      %nw2 = vector.extf %nb2 : vector<4xbf16> to vector<4xf32>
-      %rsc2 = vector.mulf %rval2, %vrinv : vector<4xf32>
-      %rout2 = vector.mulf %rsc2, %nw2 : vector<4xf32>
-      vector.store %rout2, %dst[%row, %col2] : vector<4xf32>, view<4096x3072xf32>
-      %rb2 = vector.fptrunc %rout2 : vector<4xf32> to vector<4xbf16>
-      vector.store %rb2, %pack[%slab, %sl2, %r_in_slab, %c16_2] : vector<4xbf16>, view<8x192x512x16xbf16>
-    }
-  }
-  kernel.return
-}
-kernel.def export("pp_res_write_both_g10") @pp_res_write_both_g10() {
-  %groups = index.constant 10 : index
-  %threads = index.constant 256 : index
-  %c1 = index.constant 1 : index
-  kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
-} launch(%buf_h: buffer, %buf_x: buffer, %buf_w: buffer, %buf_d: buffer, %buf_r: buffer, %buf_norm: buffer, %buf_dst: buffer, %buf_pack: buffer, %buf_meta: buffer) {
-  %o = index.constant 0 : offset
-  %first_row = kernel.workgroup.id<x> : index
-  %stride_rows = index.constant 10 : index
+  %stride_rows = index.constant 12 : index
   %max_rows = index.constant 4096 : index
   %tid = kernel.workitem.id<x> : index
   %meta = buffer.view %buf_meta[%o] : buffer -> view<6xi32>
@@ -4170,265 +3908,6 @@ kernel.def export("pp_res_write_pack_g8") @pp_res_write_pack_g8() {
   }
   kernel.return
 }
-kernel.def export("pp_res_write_pack_g10") @pp_res_write_pack_g10() {
-  %groups = index.constant 10 : index
-  %threads = index.constant 256 : index
-  %c1 = index.constant 1 : index
-  kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
-} launch(%buf_h: buffer, %buf_x: buffer, %buf_w: buffer, %buf_d: buffer, %buf_r: buffer, %buf_norm: buffer, %buf_pack: buffer, %buf_meta: buffer) {
-  %o = index.constant 0 : offset
-  %first_row = kernel.workgroup.id<x> : index
-  %stride_rows = index.constant 10 : index
-  %max_rows = index.constant 4096 : index
-  %tid = kernel.workitem.id<x> : index
-  %meta = buffer.view %buf_meta[%o] : buffer -> view<6xi32>
-  %length = view.load %meta[4] : view<6xi32> -> i32
-  %c64 = index.constant 64 : index
-  %h = buffer.view %buf_h[%o] : buffer -> view<4096x3x3072xf32>
-  %x = buffer.view %buf_x[%o] : buffer -> view<4096x3072xf32>
-  %w = buffer.view %buf_w[%o] : buffer -> view<3xbf16>
-  %d = buffer.view %buf_d[%o] : buffer -> view<3xbf16>
-  %r = buffer.view %buf_r[%o] : buffer -> view<3xbf16>
-  %norm = buffer.view %buf_norm[%o] : buffer -> view<3072xbf16>
-  %pack = buffer.view %buf_pack[%o] : buffer -> view<8x192x512x16xbf16>
-  %c512 = index.constant 512 : index
-  %c0f = scalar.constant 0.0 : f32
-  %c1f = scalar.constant 1.0 : f32
-  %c2f = scalar.constant 2.0 : f32
-  %discount = scalar.constant 0.1 : f32
-  %width = scalar.constant 3072.0 : f32
-  %eps = scalar.constant 1.0e-5 : f32
-  %r0b = view.load %r[0] : view<3xbf16> -> bf16
-  %r0v = scalar.extf %r0b : bf16 to f32
-  %r0abs = scalar.absf %r0v : f32
-  %r0neg = scalar.negf %r0abs : f32
-  %r0e = scalar.expf<afn> %r0neg : f32
-  %r0pos = scalar.cmpf oge, %r0v, %c0f : f32
-  %r0num = scf.select %r0pos, %c1f, %r0e : f32
-  %r0den = scalar.addf %c1f, %r0e : f32
-  %r0 = scalar.divf %r0num, %r0den : f32
-  %w0b = view.load %w[0] : view<3xbf16> -> bf16
-  %w0v = scalar.extf %w0b : bf16 to f32
-  %w0abs = scalar.absf %w0v : f32
-  %w0neg = scalar.negf %w0abs : f32
-  %w0e = scalar.expf<afn> %w0neg : f32
-  %w0pos = scalar.cmpf oge, %w0v, %c0f : f32
-  %w0num = scf.select %w0pos, %c1f, %w0e : f32
-  %w0den = scalar.addf %c1f, %w0e : f32
-  %w0 = scalar.divf %w0num, %w0den : f32
-  %d0b = view.load %d[0] : view<3xbf16> -> bf16
-  %d0v = scalar.extf %d0b : bf16 to f32
-  %d0abs = scalar.absf %d0v : f32
-  %d0neg = scalar.negf %d0abs : f32
-  %d0e = scalar.expf<afn> %d0neg : f32
-  %d0pos = scalar.cmpf ole, %d0v, %c0f : f32
-  %d0num = scf.select %d0pos, %c1f, %d0e : f32
-  %d0den = scalar.addf %c1f, %d0e : f32
-  %d0 = scalar.divf %d0num, %d0den : f32
-  %loss0 = scalar.mulf %discount, %d0 : f32
-  %keep0 = scalar.subf %c1f, %loss0 : f32
-  %gain0 = scalar.mulf %c2f, %w0 : f32
-  %vkeep0 = vector.splat %keep0 : vector<4xf32>
-  %vgain0 = vector.splat %gain0 : vector<4xf32>
-  %vr0 = vector.splat %r0 : vector<4xf32>
-  %r1b = view.load %r[1] : view<3xbf16> -> bf16
-  %r1v = scalar.extf %r1b : bf16 to f32
-  %r1abs = scalar.absf %r1v : f32
-  %r1neg = scalar.negf %r1abs : f32
-  %r1e = scalar.expf<afn> %r1neg : f32
-  %r1pos = scalar.cmpf oge, %r1v, %c0f : f32
-  %r1num = scf.select %r1pos, %c1f, %r1e : f32
-  %r1den = scalar.addf %c1f, %r1e : f32
-  %r1 = scalar.divf %r1num, %r1den : f32
-  %w1b = view.load %w[1] : view<3xbf16> -> bf16
-  %w1v = scalar.extf %w1b : bf16 to f32
-  %w1abs = scalar.absf %w1v : f32
-  %w1neg = scalar.negf %w1abs : f32
-  %w1e = scalar.expf<afn> %w1neg : f32
-  %w1pos = scalar.cmpf oge, %w1v, %c0f : f32
-  %w1num = scf.select %w1pos, %c1f, %w1e : f32
-  %w1den = scalar.addf %c1f, %w1e : f32
-  %w1 = scalar.divf %w1num, %w1den : f32
-  %d1b = view.load %d[1] : view<3xbf16> -> bf16
-  %d1v = scalar.extf %d1b : bf16 to f32
-  %d1abs = scalar.absf %d1v : f32
-  %d1neg = scalar.negf %d1abs : f32
-  %d1e = scalar.expf<afn> %d1neg : f32
-  %d1pos = scalar.cmpf ole, %d1v, %c0f : f32
-  %d1num = scf.select %d1pos, %c1f, %d1e : f32
-  %d1den = scalar.addf %c1f, %d1e : f32
-  %d1 = scalar.divf %d1num, %d1den : f32
-  %loss1 = scalar.mulf %discount, %d1 : f32
-  %keep1 = scalar.subf %c1f, %loss1 : f32
-  %gain1 = scalar.mulf %c2f, %w1 : f32
-  %vkeep1 = vector.splat %keep1 : vector<4xf32>
-  %vgain1 = vector.splat %gain1 : vector<4xf32>
-  %vr1 = vector.splat %r1 : vector<4xf32>
-  %r2b = view.load %r[2] : view<3xbf16> -> bf16
-  %r2v = scalar.extf %r2b : bf16 to f32
-  %r2abs = scalar.absf %r2v : f32
-  %r2neg = scalar.negf %r2abs : f32
-  %r2e = scalar.expf<afn> %r2neg : f32
-  %r2pos = scalar.cmpf oge, %r2v, %c0f : f32
-  %r2num = scf.select %r2pos, %c1f, %r2e : f32
-  %r2den = scalar.addf %c1f, %r2e : f32
-  %r2 = scalar.divf %r2num, %r2den : f32
-  %w2b = view.load %w[2] : view<3xbf16> -> bf16
-  %w2v = scalar.extf %w2b : bf16 to f32
-  %w2abs = scalar.absf %w2v : f32
-  %w2neg = scalar.negf %w2abs : f32
-  %w2e = scalar.expf<afn> %w2neg : f32
-  %w2pos = scalar.cmpf oge, %w2v, %c0f : f32
-  %w2num = scf.select %w2pos, %c1f, %w2e : f32
-  %w2den = scalar.addf %c1f, %w2e : f32
-  %w2 = scalar.divf %w2num, %w2den : f32
-  %d2b = view.load %d[2] : view<3xbf16> -> bf16
-  %d2v = scalar.extf %d2b : bf16 to f32
-  %d2abs = scalar.absf %d2v : f32
-  %d2neg = scalar.negf %d2abs : f32
-  %d2e = scalar.expf<afn> %d2neg : f32
-  %d2pos = scalar.cmpf ole, %d2v, %c0f : f32
-  %d2num = scf.select %d2pos, %c1f, %d2e : f32
-  %d2den = scalar.addf %c1f, %d2e : f32
-  %d2 = scalar.divf %d2num, %d2den : f32
-  %loss2 = scalar.mulf %discount, %d2 : f32
-  %keep2 = scalar.subf %c1f, %loss2 : f32
-  %gain2 = scalar.mulf %c2f, %w2 : f32
-  %vkeep2 = vector.splat %keep2 : vector<4xf32>
-  %vgain2 = vector.splat %gain2 : vector<4xf32>
-  %vr2 = vector.splat %r2 : vector<4xf32>
-  %c4 = index.constant 4 : index
-  %c256 = index.constant 256 : index
-  %c512i = index.constant 512 : index
-  %vidx0 = index.assume %tid [range(%tid, 0, 255)] : index
-  %vidx1 = index.add %vidx0, %c256 : index
-  %vidx2 = index.add %vidx0, %c512i : index
-  %col0 = index.mul %vidx0, %c4 : index
-  %col1 = index.mul %vidx1, %c4 : index
-  %col2 = index.mul %vidx2, %c4 : index
-  %sl0 = index.div %vidx0, %c4 : index
-  %s4_0 = index.rem %vidx0, %c4 : index
-  %c16_0 = index.mul %s4_0, %c4 : index
-  %sl1 = index.div %vidx1, %c4 : index
-  %s4_1 = index.rem %vidx1, %c4 : index
-  %c16_1 = index.mul %s4_1, %c4 : index
-  %sl2 = index.div %vidx2, %c4 : index
-  %s4_2 = index.rem %vidx2, %c4 : index
-  %c16_2 = index.mul %s4_2, %c4 : index
-  scf.for %row = [%first_row to %max_rows step %stride_rows] {
-    %tile = index.div %row, %c64 : index
-    %tile_first = index.mul %tile, %c64 : index
-    %first_i = index.cast %tile_first : index to i32
-    %active = scalar.cmpi slt, %first_i, %length : i32
-    scf.if %active {
-      %slab = index.div %row, %c512 : index
-      %r_in_slab = index.rem %row, %c512 : index
-
-
-
-
-
-
-
-
-
-      %xa0 = vector.load %x[%row, %col0] : view<4096x3072xf32> -> vector<4xf32>
-      %old0_0 = vector.load %h[%row, 0, %col0] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav0_0 = vector.mulf %old0_0, %vkeep0 : vector<4xf32>
-      %add0_0 = vector.mulf %xa0, %vgain0 : vector<4xf32>
-      %new0_0 = vector.addf %sav0_0, %add0_0 : vector<4xf32>
-      vector.store %new0_0, %h[%row, 0, %col0] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp0_0 = vector.mulf %new0_0, %vr0 : vector<4xf32>
-      %old0_1 = vector.load %h[%row, 1, %col0] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav0_1 = vector.mulf %old0_1, %vkeep1 : vector<4xf32>
-      %add0_1 = vector.mulf %xa0, %vgain1 : vector<4xf32>
-      %new0_1 = vector.addf %sav0_1, %add0_1 : vector<4xf32>
-      vector.store %new0_1, %h[%row, 1, %col0] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp0_1 = vector.mulf %new0_1, %vr1 : vector<4xf32>
-      %old0_2 = vector.load %h[%row, 2, %col0] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav0_2 = vector.mulf %old0_2, %vkeep2 : vector<4xf32>
-      %add0_2 = vector.mulf %xa0, %vgain2 : vector<4xf32>
-      %new0_2 = vector.addf %sav0_2, %add0_2 : vector<4xf32>
-      vector.store %new0_2, %h[%row, 2, %col0] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp0_2 = vector.mulf %new0_2, %vr2 : vector<4xf32>
-      %rpair0 = vector.addf %rp0_0, %rp0_1 : vector<4xf32>
-      %rval0 = vector.addf %rpair0, %rp0_2 : vector<4xf32>
-      %rsq0 = vector.mulf %rval0, %rval0 : vector<4xf32>
-      %xa1 = vector.load %x[%row, %col1] : view<4096x3072xf32> -> vector<4xf32>
-      %old1_0 = vector.load %h[%row, 0, %col1] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav1_0 = vector.mulf %old1_0, %vkeep0 : vector<4xf32>
-      %add1_0 = vector.mulf %xa1, %vgain0 : vector<4xf32>
-      %new1_0 = vector.addf %sav1_0, %add1_0 : vector<4xf32>
-      vector.store %new1_0, %h[%row, 0, %col1] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp1_0 = vector.mulf %new1_0, %vr0 : vector<4xf32>
-      %old1_1 = vector.load %h[%row, 1, %col1] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav1_1 = vector.mulf %old1_1, %vkeep1 : vector<4xf32>
-      %add1_1 = vector.mulf %xa1, %vgain1 : vector<4xf32>
-      %new1_1 = vector.addf %sav1_1, %add1_1 : vector<4xf32>
-      vector.store %new1_1, %h[%row, 1, %col1] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp1_1 = vector.mulf %new1_1, %vr1 : vector<4xf32>
-      %old1_2 = vector.load %h[%row, 2, %col1] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav1_2 = vector.mulf %old1_2, %vkeep2 : vector<4xf32>
-      %add1_2 = vector.mulf %xa1, %vgain2 : vector<4xf32>
-      %new1_2 = vector.addf %sav1_2, %add1_2 : vector<4xf32>
-      vector.store %new1_2, %h[%row, 2, %col1] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp1_2 = vector.mulf %new1_2, %vr2 : vector<4xf32>
-      %rpair1 = vector.addf %rp1_0, %rp1_1 : vector<4xf32>
-      %rval1 = vector.addf %rpair1, %rp1_2 : vector<4xf32>
-      %rsq1 = vector.mulf %rval1, %rval1 : vector<4xf32>
-      %xa2 = vector.load %x[%row, %col2] : view<4096x3072xf32> -> vector<4xf32>
-      %old2_0 = vector.load %h[%row, 0, %col2] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav2_0 = vector.mulf %old2_0, %vkeep0 : vector<4xf32>
-      %add2_0 = vector.mulf %xa2, %vgain0 : vector<4xf32>
-      %new2_0 = vector.addf %sav2_0, %add2_0 : vector<4xf32>
-      vector.store %new2_0, %h[%row, 0, %col2] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp2_0 = vector.mulf %new2_0, %vr0 : vector<4xf32>
-      %old2_1 = vector.load %h[%row, 1, %col2] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav2_1 = vector.mulf %old2_1, %vkeep1 : vector<4xf32>
-      %add2_1 = vector.mulf %xa2, %vgain1 : vector<4xf32>
-      %new2_1 = vector.addf %sav2_1, %add2_1 : vector<4xf32>
-      vector.store %new2_1, %h[%row, 1, %col2] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp2_1 = vector.mulf %new2_1, %vr1 : vector<4xf32>
-      %old2_2 = vector.load %h[%row, 2, %col2] : view<4096x3x3072xf32> -> vector<4xf32>
-      %sav2_2 = vector.mulf %old2_2, %vkeep2 : vector<4xf32>
-      %add2_2 = vector.mulf %xa2, %vgain2 : vector<4xf32>
-      %new2_2 = vector.addf %sav2_2, %add2_2 : vector<4xf32>
-      vector.store %new2_2, %h[%row, 2, %col2] : vector<4xf32>, view<4096x3x3072xf32>
-      %rp2_2 = vector.mulf %new2_2, %vr2 : vector<4xf32>
-      %rpair2 = vector.addf %rp2_0, %rp2_1 : vector<4xf32>
-      %rval2 = vector.addf %rpair2, %rp2_2 : vector<4xf32>
-      %rsq2 = vector.mulf %rval2, %rval2 : vector<4xf32>
-      %rsq01 = vector.addf %rsq0, %rsq1 : vector<4xf32>
-      %rsqall = vector.addf %rsq01, %rsq2 : vector<4xf32>
-      %racc = vector.reduce<addf> %rsqall, %c0f : vector<4xf32>, f32
-      %rsum = kernel.workgroup.reduce<addf> %racc : f32
-      %rmean = scalar.divf %rsum, %width : f32
-      %rbiased = scalar.addf %rmean, %eps : f32
-      %rinv = scalar.rsqrtf %rbiased : f32
-      %vrinv = vector.splat %rinv : vector<4xf32>
-      %nb0 = vector.load %norm[%col0] : view<3072xbf16> -> vector<4xbf16>
-      %nw0 = vector.extf %nb0 : vector<4xbf16> to vector<4xf32>
-      %rsc0 = vector.mulf %rval0, %vrinv : vector<4xf32>
-      %rout0 = vector.mulf %rsc0, %nw0 : vector<4xf32>
-      %rb0 = vector.fptrunc %rout0 : vector<4xf32> to vector<4xbf16>
-      vector.store %rb0, %pack[%slab, %sl0, %r_in_slab, %c16_0] : vector<4xbf16>, view<8x192x512x16xbf16>
-      %nb1 = vector.load %norm[%col1] : view<3072xbf16> -> vector<4xbf16>
-      %nw1 = vector.extf %nb1 : vector<4xbf16> to vector<4xf32>
-      %rsc1 = vector.mulf %rval1, %vrinv : vector<4xf32>
-      %rout1 = vector.mulf %rsc1, %nw1 : vector<4xf32>
-      %rb1 = vector.fptrunc %rout1 : vector<4xf32> to vector<4xbf16>
-      vector.store %rb1, %pack[%slab, %sl1, %r_in_slab, %c16_1] : vector<4xbf16>, view<8x192x512x16xbf16>
-      %nb2 = vector.load %norm[%col2] : view<3072xbf16> -> vector<4xbf16>
-      %nw2 = vector.extf %nb2 : vector<4xbf16> to vector<4xf32>
-      %rsc2 = vector.mulf %rval2, %vrinv : vector<4xf32>
-      %rout2 = vector.mulf %rsc2, %nw2 : vector<4xf32>
-      %rb2 = vector.fptrunc %rout2 : vector<4xf32> to vector<4xbf16>
-      vector.store %rb2, %pack[%slab, %sl2, %r_in_slab, %c16_2] : vector<4xbf16>, view<8x192x512x16xbf16>
-    }
-  }
-  kernel.return
-}
-
 // The next write can reconstruct this update from the unchanged input and gains.
 kernel.def export("pp_res_dual_pack") @pp_res_dual_pack() {
   %groups = index.constant 4096 : index
@@ -23149,15 +22628,15 @@ kernel.def export("pp_res_round_pack_g8") @pp_res_round_pack_g8() {
   }
   kernel.return
 }
-kernel.def export("pp_res_round_pack_g10") @pp_res_round_pack_g10() {
-  %groups = index.constant 10 : index
+kernel.def export("pp_res_round_pack_g6") @pp_res_round_pack_g6() {
+  %groups = index.constant 6 : index
   %threads = index.constant 256 : index
   %c1 = index.constant 1 : index
   kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
 } launch(%buf_h: buffer, %buf_x: buffer, %buf_w: buffer, %buf_d: buffer, %buf_r: buffer, %buf_norm: buffer, %buf_pack: buffer, %buf_meta: buffer) {
   %o = index.constant 0 : offset
   %first_row = kernel.workgroup.id<x> : index
-  %stride_rows = index.constant 10 : index
+  %stride_rows = index.constant 6 : index
   %max_rows = index.constant 4096 : index
   %tid = kernel.workitem.id<x> : index
   %meta = buffer.view %buf_meta[%o] : buffer -> view<6xi32>
@@ -194423,7 +193902,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_slice161Boff = index.constant 18874368 : offset
   %right_apf_slice161B = buffer.view %right_apf_pref_t13[%right_apf_slice161Boff] : buffer -> view<6291456xi8>
   command.concurrent {
-    kernel.launch @pp_res_write_pack_g10(%right_apf_pref_t3, %right_apf_pref_t13, %w16, %w17, %w18, %w19, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
+    kernel.launch @pp_res_write_pack_g8(%right_apf_pref_t3, %right_apf_pref_t13, %w16, %w17, %w18, %w19, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
     kernel.launch @pp_linear_3072x12288_2048(%left_apf_act_pack_x, %w21bf, %left_apf_pref_t95, %left_apf_tmeta) : (buffer, view<75497472xi8>, buffer, buffer)
   }
   %right_apf_pref_t91b = index.constant 201326592 : offset
@@ -194439,7 +193918,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_slice163Boff = index.constant 50331648 : offset
   %right_apf_slice163B = buffer.view %right_apf_pref_t91[%right_apf_slice163Boff] : buffer -> view<25165824xi8>
   command.concurrent {
-    kernel.launch @pp_res_round_pack_g10(%left_apf_pref_t3, %left_apf_pref_t95, %w22, %w23, %w24, %w25, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
+    kernel.launch @pp_res_round_pack_g6(%left_apf_pref_t3, %left_apf_pref_t95, %w22, %w23, %w24, %w25, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
     kernel.launch @shared_pp_linear_12288x3072_2048_act_pack(%right_apf_dense64_x, %w20bf, %right_apf_act_pack_x, %right_apf_tmeta, %pp_relu2) : (buffer, view<75497472xi8>, buffer, buffer, buffer)
   }
   %right_apf_slice165off = index.constant 25165824 : offset
@@ -194603,7 +194082,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_slice317Boff = index.constant 12582912 : offset
   %left_apf_slice317B = buffer.view %left_apf_pref_t187[%left_apf_slice317Boff] : buffer -> view<6291456xi8>
   command.concurrent {
-    kernel.launch @pp_res_write_pack_g10(%right_apf_pref_t3, %right_apf_pref_t13, %w39, %w40, %w41, %w42, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
+    kernel.launch @pp_res_write_pack_g8(%right_apf_pref_t3, %right_apf_pref_t13, %w39, %w40, %w41, %w42, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
     kernel.launch @pp_linear_3072x12288_2048(%left_apf_act_pack_x, %w44bf, %left_apf_pref_t187, %left_apf_tmeta) : (buffer, view<75497472xi8>, buffer, buffer)
   }
   %right_apf_pref_t183b = index.constant 201326592 : offset
@@ -194619,7 +194098,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_slice313Boff = index.constant 50331648 : offset
   %right_apf_slice313B = buffer.view %right_apf_pref_t183[%right_apf_slice313Boff] : buffer -> view<25165824xi8>
   command.concurrent {
-    kernel.launch @pp_res_round_pack_g10(%left_apf_pref_t3, %left_apf_pref_t187, %w45, %w46, %w47, %w48, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
+    kernel.launch @pp_res_round_pack_g6(%left_apf_pref_t3, %left_apf_pref_t187, %w45, %w46, %w47, %w48, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
     kernel.launch @shared_pp_linear_12288x3072_2048_act_pack(%right_apf_dense64_x, %w43bf, %right_apf_act_pack_x, %right_apf_tmeta, %pp_relu2) : (buffer, view<75497472xi8>, buffer, buffer, buffer)
   }
   %right_apf_slice315off = index.constant 25165824 : offset
@@ -194868,7 +194347,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   kernel.launch @batch_gdp_norm_pack(%right_apf_pref_t256, %right_apf_pref_t252, %w60, %right_apf_dense64_x, %right_apf_tmeta, %pp_right_meta) : (buffer, buffer, view<3072xi8>, buffer, buffer, buffer)
   kernel.launch @pp_linear_3072x1536_2048(%right_apf_dense64_x, %w61bf, %right_apf_pref_t13, %right_apf_tmeta) : (buffer, view<9437184xi8>, buffer, buffer)
   command.concurrent {
-    kernel.launch @pp_res_write_both_g18(%right_apf_pref_t3, %right_apf_pref_t13, %w62, %w63, %w64, %w65, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g12(%right_apf_pref_t3, %right_apf_pref_t13, %w62, %w63, %w64, %w65, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @shared_pp_linear_4096x3072_2048_act_pack(%left_apf_dense64_x, %w76bf, %left_apf_act_pack_x, %left_apf_tmeta, %pp_relu2) : (buffer, view<25165824xi8>, buffer, buffer, buffer)
   }
   %right_apf_pref_t276b = index.constant 33554432 : offset
@@ -195628,7 +195107,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_pref_t675b = index.constant 150994944 : offset
   %right_apf_pref_t675 = buffer.alloca<global> align(256) %right_apf_pref_t675b : buffer
   command.concurrent {
-    kernel.launch @pp_res_write_both_g10(%left_apf_pref_t3, %left_apf_pref_t13, %w172, %w173, %w174, %w175, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g8(%left_apf_pref_t3, %left_apf_pref_t13, %w172, %w173, %w174, %w175, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @pp_linear_9216x3072_2048(%right_apf_dense64_x, %w161bf, %right_apf_pref_t675, %right_apf_tmeta) : (buffer, view<56623104xi8>, buffer, buffer)
   }
   %left_apf_pref_t734b = index.constant 33554432 : offset
@@ -195802,7 +195281,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   kernel.launch @batch_gdp_norm_pack(%right_apf_pref_t714, %right_apf_pref_t710, %w170, %right_apf_dense64_x, %right_apf_tmeta, %pp_right_meta) : (buffer, buffer, view<3072xi8>, buffer, buffer, buffer)
   kernel.launch @pp_linear_3072x1536_2048(%right_apf_dense64_x, %w171bf, %right_apf_pref_t13, %right_apf_tmeta) : (buffer, view<9437184xi8>, buffer, buffer)
   command.concurrent {
-    kernel.launch @pp_res_write_both_g18(%right_apf_pref_t3, %right_apf_pref_t13, %w172, %w173, %w174, %w175, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g12(%right_apf_pref_t3, %right_apf_pref_t13, %w172, %w173, %w174, %w175, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @shared_pp_linear_4096x3072_2048_act_pack(%left_apf_dense64_x, %w186bf, %left_apf_act_pack_x, %left_apf_tmeta, %pp_relu2) : (buffer, view<25165824xi8>, buffer, buffer, buffer)
   }
   %right_apf_pref_t734b = index.constant 33554432 : offset
@@ -196827,7 +196306,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_pref_t1273b = index.constant 150994944 : offset
   %right_apf_pref_t1273 = buffer.alloca<global> align(256) %right_apf_pref_t1273b : buffer
   command.concurrent {
-    kernel.launch @pp_res_write_both_g10(%left_apf_pref_t3, %left_apf_pref_t13, %w316, %w317, %w318, %w319, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g8(%left_apf_pref_t3, %left_apf_pref_t13, %w316, %w317, %w318, %w319, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @pp_linear_9216x3072_2048(%right_apf_dense64_x, %w305bf, %right_apf_pref_t1273, %right_apf_tmeta) : (buffer, view<56623104xi8>, buffer, buffer)
   }
   %left_apf_pref_t1332b = index.constant 33554432 : offset
@@ -197001,7 +196480,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   kernel.launch @batch_gdp_norm_pack(%right_apf_pref_t1312, %right_apf_pref_t1308, %w314, %right_apf_dense64_x, %right_apf_tmeta, %pp_right_meta) : (buffer, buffer, view<3072xi8>, buffer, buffer, buffer)
   kernel.launch @pp_linear_3072x1536_2048(%right_apf_dense64_x, %w315bf, %right_apf_pref_t13, %right_apf_tmeta) : (buffer, view<9437184xi8>, buffer, buffer)
   command.concurrent {
-    kernel.launch @pp_res_write_both_g18(%right_apf_pref_t3, %right_apf_pref_t13, %w316, %w317, %w318, %w319, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g12(%right_apf_pref_t3, %right_apf_pref_t13, %w316, %w317, %w318, %w319, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @shared_pp_linear_4096x3072_2048_act_pack(%left_apf_dense64_x, %w330bf, %left_apf_act_pack_x, %left_apf_tmeta, %pp_relu2) : (buffer, view<25165824xi8>, buffer, buffer, buffer)
   }
   %right_apf_pref_t1332b = index.constant 33554432 : offset
@@ -198026,7 +197505,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_pref_t1871b = index.constant 150994944 : offset
   %right_apf_pref_t1871 = buffer.alloca<global> align(256) %right_apf_pref_t1871b : buffer
   command.concurrent {
-    kernel.launch @pp_res_write_both_g10(%left_apf_pref_t3, %left_apf_pref_t13, %w460, %w461, %w462, %w463, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g8(%left_apf_pref_t3, %left_apf_pref_t13, %w460, %w461, %w462, %w463, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @pp_linear_9216x3072_2048(%right_apf_dense64_x, %w449bf, %right_apf_pref_t1871, %right_apf_tmeta) : (buffer, view<56623104xi8>, buffer, buffer)
   }
   %left_apf_pref_t1930b = index.constant 33554432 : offset
@@ -198200,7 +197679,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   kernel.launch @batch_gdp_norm_pack(%right_apf_pref_t1910, %right_apf_pref_t1906, %w458, %right_apf_dense64_x, %right_apf_tmeta, %pp_right_meta) : (buffer, buffer, view<3072xi8>, buffer, buffer, buffer)
   kernel.launch @pp_linear_3072x1536_2048(%right_apf_dense64_x, %w459bf, %right_apf_pref_t13, %right_apf_tmeta) : (buffer, view<9437184xi8>, buffer, buffer)
   command.concurrent {
-    kernel.launch @pp_res_write_both_g18(%right_apf_pref_t3, %right_apf_pref_t13, %w460, %w461, %w462, %w463, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g12(%right_apf_pref_t3, %right_apf_pref_t13, %w460, %w461, %w462, %w463, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @shared_pp_linear_4096x3072_2048_act_pack(%left_apf_dense64_x, %w474bf, %left_apf_act_pack_x, %left_apf_tmeta, %pp_relu2) : (buffer, view<25165824xi8>, buffer, buffer, buffer)
   }
   %right_apf_pref_t1930b = index.constant 33554432 : offset
@@ -199225,7 +198704,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_pref_t2469b = index.constant 150994944 : offset
   %right_apf_pref_t2469 = buffer.alloca<global> align(256) %right_apf_pref_t2469b : buffer
   command.concurrent {
-    kernel.launch @pp_res_write_both_g10(%left_apf_pref_t3, %left_apf_pref_t13, %w604, %w605, %w606, %w607, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g8(%left_apf_pref_t3, %left_apf_pref_t13, %w604, %w605, %w606, %w607, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @pp_linear_9216x3072_2048(%right_apf_dense64_x, %w593bf, %right_apf_pref_t2469, %right_apf_tmeta) : (buffer, view<56623104xi8>, buffer, buffer)
   }
   %left_apf_pref_t2528b = index.constant 33554432 : offset
@@ -199399,7 +198878,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   kernel.launch @batch_gdp_norm_pack(%right_apf_pref_t2508, %right_apf_pref_t2504, %w602, %right_apf_dense64_x, %right_apf_tmeta, %pp_right_meta) : (buffer, buffer, view<3072xi8>, buffer, buffer, buffer)
   kernel.launch @pp_linear_3072x1536_2048(%right_apf_dense64_x, %w603bf, %right_apf_pref_t13, %right_apf_tmeta) : (buffer, view<9437184xi8>, buffer, buffer)
   command.concurrent {
-    kernel.launch @pp_res_write_both_g18(%right_apf_pref_t3, %right_apf_pref_t13, %w604, %w605, %w606, %w607, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g12(%right_apf_pref_t3, %right_apf_pref_t13, %w604, %w605, %w606, %w607, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @shared_pp_linear_4096x3072_2048_act_pack(%left_apf_dense64_x, %w618bf, %left_apf_act_pack_x, %left_apf_tmeta, %pp_relu2) : (buffer, view<25165824xi8>, buffer, buffer, buffer)
   }
   %right_apf_pref_t2528b = index.constant 33554432 : offset
@@ -200424,7 +199903,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_pref_t3067b = index.constant 150994944 : offset
   %right_apf_pref_t3067 = buffer.alloca<global> align(256) %right_apf_pref_t3067b : buffer
   command.concurrent {
-    kernel.launch @pp_res_write_both_g10(%left_apf_pref_t3, %left_apf_pref_t13, %w748, %w749, %w750, %w751, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g8(%left_apf_pref_t3, %left_apf_pref_t13, %w748, %w749, %w750, %w751, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @pp_linear_9216x3072_2048(%right_apf_dense64_x, %w737bf, %right_apf_pref_t3067, %right_apf_tmeta) : (buffer, view<56623104xi8>, buffer, buffer)
   }
   %left_apf_pref_t3126b = index.constant 33554432 : offset
@@ -200598,7 +200077,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   kernel.launch @batch_gdp_norm_pack(%right_apf_pref_t3106, %right_apf_pref_t3102, %w746, %right_apf_dense64_x, %right_apf_tmeta, %pp_right_meta) : (buffer, buffer, view<3072xi8>, buffer, buffer, buffer)
   kernel.launch @pp_linear_3072x1536_2048(%right_apf_dense64_x, %w747bf, %right_apf_pref_t13, %right_apf_tmeta) : (buffer, view<9437184xi8>, buffer, buffer)
   command.concurrent {
-    kernel.launch @pp_res_write_both_g18(%right_apf_pref_t3, %right_apf_pref_t13, %w748, %w749, %w750, %w751, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g12(%right_apf_pref_t3, %right_apf_pref_t13, %w748, %w749, %w750, %w751, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @shared_pp_linear_4096x3072_2048_act_pack(%left_apf_dense64_x, %w762bf, %left_apf_act_pack_x, %left_apf_tmeta, %pp_relu2) : (buffer, view<25165824xi8>, buffer, buffer, buffer)
   }
   %right_apf_pref_t3126b = index.constant 33554432 : offset
@@ -201623,7 +201102,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_pref_t3665b = index.constant 150994944 : offset
   %right_apf_pref_t3665 = buffer.alloca<global> align(256) %right_apf_pref_t3665b : buffer
   command.concurrent {
-    kernel.launch @pp_res_write_both_g10(%left_apf_pref_t3, %left_apf_pref_t13, %w892, %w893, %w894, %w895, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g8(%left_apf_pref_t3, %left_apf_pref_t13, %w892, %w893, %w894, %w895, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @pp_linear_9216x3072_2048(%right_apf_dense64_x, %w881bf, %right_apf_pref_t3665, %right_apf_tmeta) : (buffer, view<56623104xi8>, buffer, buffer)
   }
   %left_apf_pref_t3724b = index.constant 33554432 : offset
@@ -201797,7 +201276,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   kernel.launch @batch_gdp_norm_pack(%right_apf_pref_t3704, %right_apf_pref_t3700, %w890, %right_apf_dense64_x, %right_apf_tmeta, %pp_right_meta) : (buffer, buffer, view<3072xi8>, buffer, buffer, buffer)
   kernel.launch @pp_linear_3072x1536_2048(%right_apf_dense64_x, %w891bf, %right_apf_pref_t13, %right_apf_tmeta) : (buffer, view<9437184xi8>, buffer, buffer)
   command.concurrent {
-    kernel.launch @pp_res_write_both_g18(%right_apf_pref_t3, %right_apf_pref_t13, %w892, %w893, %w894, %w895, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g12(%right_apf_pref_t3, %right_apf_pref_t13, %w892, %w893, %w894, %w895, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @shared_pp_linear_4096x3072_2048_act_pack(%left_apf_dense64_x, %w906bf, %left_apf_act_pack_x, %left_apf_tmeta, %pp_relu2) : (buffer, view<25165824xi8>, buffer, buffer, buffer)
   }
   %right_apf_pref_t3724b = index.constant 33554432 : offset
@@ -202557,7 +202036,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_pref_t4123b = index.constant 150994944 : offset
   %right_apf_pref_t4123 = buffer.alloca<global> align(256) %right_apf_pref_t4123b : buffer
   command.concurrent {
-    kernel.launch @pp_res_write_both_g10(%left_apf_pref_t3, %left_apf_pref_t13, %w1002, %w1003, %w1004, %w1005, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g8(%left_apf_pref_t3, %left_apf_pref_t13, %w1002, %w1003, %w1004, %w1005, %left_apf_pref_t9, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @pp_linear_9216x3072_2048(%right_apf_dense64_x, %w991bf, %right_apf_pref_t4123, %right_apf_tmeta) : (buffer, view<56623104xi8>, buffer, buffer)
   }
   %left_apf_pref_t4182b = index.constant 33554432 : offset
@@ -202731,7 +202210,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   kernel.launch @batch_gdp_norm_pack(%right_apf_pref_t4162, %right_apf_pref_t4158, %w1000, %right_apf_dense64_x, %right_apf_tmeta, %pp_right_meta) : (buffer, buffer, view<3072xi8>, buffer, buffer, buffer)
   kernel.launch @pp_linear_3072x1536_2048(%right_apf_dense64_x, %w1001bf, %right_apf_pref_t13, %right_apf_tmeta) : (buffer, view<9437184xi8>, buffer, buffer)
   command.concurrent {
-    kernel.launch @pp_res_write_both_g18(%right_apf_pref_t3, %right_apf_pref_t13, %w1002, %w1003, %w1004, %w1005, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
+    kernel.launch @pp_res_write_both_g12(%right_apf_pref_t3, %right_apf_pref_t13, %w1002, %w1003, %w1004, %w1005, %right_apf_pref_t9, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer, buffer)
     kernel.launch @shared_pp_linear_4096x3072_2048_act_pack(%left_apf_dense64_x, %w1016bf, %left_apf_act_pack_x, %left_apf_tmeta, %pp_relu2) : (buffer, view<25165824xi8>, buffer, buffer, buffer)
   }
   %right_apf_pref_t4182b = index.constant 33554432 : offset
@@ -203278,7 +202757,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_slice5539Boff = index.constant 12582912 : offset
   %left_apf_slice5539B = buffer.view %left_apf_pref_t4503[%left_apf_slice5539Boff] : buffer -> view<6291456xi8>
   command.concurrent {
-    kernel.launch @pp_res_write_pack_g10(%right_apf_pref_t3, %right_apf_pref_t13, %w1078, %w1079, %w1080, %w1081, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
+    kernel.launch @pp_res_write_pack_g8(%right_apf_pref_t3, %right_apf_pref_t13, %w1078, %w1079, %w1080, %w1081, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
     kernel.launch @pp_linear_3072x12288_2048(%left_apf_act_pack_x, %w1083bf, %left_apf_pref_t4503, %left_apf_tmeta) : (buffer, view<75497472xi8>, buffer, buffer)
   }
   %right_apf_pref_t4499b = index.constant 201326592 : offset
@@ -203294,7 +202773,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %right_apf_slice5535Boff = index.constant 50331648 : offset
   %right_apf_slice5535B = buffer.view %right_apf_pref_t4499[%right_apf_slice5535Boff] : buffer -> view<25165824xi8>
   command.concurrent {
-    kernel.launch @pp_res_round_pack_g10(%left_apf_pref_t3, %left_apf_pref_t4503, %w1084, %w1085, %w1086, %w1087, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
+    kernel.launch @pp_res_round_pack_g6(%left_apf_pref_t3, %left_apf_pref_t4503, %w1084, %w1085, %w1086, %w1087, %left_apf_dense64_x, %left_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
     kernel.launch @shared_pp_linear_12288x3072_2048_act_pack(%right_apf_dense64_x, %w1082bf, %right_apf_act_pack_x, %right_apf_tmeta, %pp_relu2) : (buffer, view<75497472xi8>, buffer, buffer, buffer)
   }
   %right_apf_slice5537off = index.constant 25165824 : offset
@@ -203458,7 +202937,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %left_apf_slice5689Boff = index.constant 12582912 : offset
   %left_apf_slice5689B = buffer.view %left_apf_pref_t4595[%left_apf_slice5689Boff] : buffer -> view<6291456xi8>
   command.concurrent {
-    kernel.launch @pp_res_write_pack_g10(%right_apf_pref_t3, %right_apf_pref_t13, %w1101, %w1102, %w1103, %w1104, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
+    kernel.launch @pp_res_write_pack_g8(%right_apf_pref_t3, %right_apf_pref_t13, %w1101, %w1102, %w1103, %w1104, %right_apf_dense64_x, %right_apf_tmeta) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, view<6144xi8>, buffer, buffer)
     kernel.launch @pp_linear_3072x12288_2048(%left_apf_act_pack_x, %w1106bf, %left_apf_pref_t4595, %left_apf_tmeta) : (buffer, view<75497472xi8>, buffer, buffer)
   }
   kernel.launch @pp_final_residual(%left_apf_pref_t3, %left_apf_pref_t4595, %w1107, %w1108, %w1109, %left_apf_pref_t7) : (buffer, buffer, view<6xi8>, view<6xi8>, view<6xi8>, buffer)
