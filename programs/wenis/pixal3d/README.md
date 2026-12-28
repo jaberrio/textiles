@@ -21,7 +21,7 @@ HF_TOKEN=<your_hf_token> python3 "$HOME/models/pixal3d-pkg/prepare_weights.py" \
   --pkg-dir "$HOME/models/pixal3d-pkg"
 ```
 
-*(Accept the gated Meta DINOv3 license on Hugging Face for `facebook/dinov3-vitl16-pretrain-lvd1689m`, or pass `--dinov3-repo <mirror>`.)*
+*(Accept the gated Meta DINOv3 license on Hugging Face for `facebook/dinov3-vitl16-pretrain-lvd1689m`, or pass `--dinov3-repo <mirror> --dinov3-rev <commit>`.)*
 
 ## Run on halogen
 
