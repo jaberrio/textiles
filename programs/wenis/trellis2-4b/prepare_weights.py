@@ -17,24 +17,31 @@ Zero-copy policy:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
-import shutil
+import re
+import struct
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Dict
 
-try:
-    import torch
-    from safetensors import safe_open
-    from safetensors.torch import save_file
-except ImportError as exc:
-    sys.exit(
-        f"Missing dependency ({exc}). Install PyTorch (CPU is sufficient) and safetensors:\n"
-        "  pip install torch safetensors"
-    )
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _require_torch():
+    try:
+        import torch
+        from safetensors import safe_open
+        from safetensors.torch import save_file
+    except ImportError as exc:
+        sys.exit(
+            f"Missing dependency ({exc}). Install PyTorch (CPU is sufficient) and safetensors:\n"
+            "  pip install torch safetensors"
+        )
+    return torch, safe_open, save_file
 
 PINNED_FILES = [
     # Microsoft TRELLIS.2-4B (MIT)
@@ -63,20 +70,98 @@ PINNED_FILES = [
 ]
 
 
-def download_hf(repo: str, rev: str, remote: str, dst: Path, token: str | None) -> None:
+def _header_int(headers, name: str) -> int | None:
+    raw = headers.get(name) if headers is not None else None
+    if raw is None:
+        return None
+    try:
+        val = int(str(raw).strip())
+        return val if val >= 0 else None
+    except ValueError:
+        return None
+
+
+def _header_sha256(headers) -> str | None:
+    if headers is None:
+        return None
+    for name in ("X-Linked-ETag", "ETag"):
+        raw = headers.get(name)
+        if not raw:
+            continue
+        cleaned = str(raw).strip()
+        if cleaned.startswith("W/"):
+            cleaned = cleaned[2:].strip()
+        cleaned = cleaned.strip('"').lower()
+        if _SHA256_RE.match(cleaned):
+            return cleaned
+    return None
+
+
+def _verify_safetensors_size(path: Path, size: int) -> None:
+    if size < 8:
+        raise SystemExit(f"Truncated safetensors file {path} ({size} bytes)")
+    with open(path, "rb") as f:
+        hdr_len = struct.unpack("<Q", f.read(8))[0]
+        if 8 + hdr_len > size:
+            raise SystemExit(
+                f"Truncated safetensors header in {path}: need {8 + hdr_len} bytes, got {size}"
+            )
+        header = json.loads(f.read(hdr_len).decode("utf-8"))
+    max_end = 0
+    for key, meta in header.items():
+        if key == "__metadata__" or not isinstance(meta, dict):
+            continue
+        offsets = meta.get("data_offsets")
+        if isinstance(offsets, list) and len(offsets) == 2:
+            max_end = max(max_end, int(offsets[1]))
+    expected_total = 8 + hdr_len + max_end
+    if size < expected_total:
+        raise SystemExit(
+            f"Truncated safetensors payload in {path}: expected at least {expected_total} bytes, got {size}"
+        )
+
+
+def download_hf(repo: str, rev: str, remote: str, dst: Path, token: str | None,
+                base_url: str = "https://huggingface.co") -> None:
     if dst.exists() and dst.stat().st_size > 0:
         print(f"  [cached] {dst}")
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
-    url = f"https://huggingface.co/{repo}/resolve/{rev}/{remote}"
+    url = f"{base_url.rstrip('/')}/{repo}/resolve/{rev}/{remote}"
     print(f"  [download] {repo}@{rev[:10]}:{remote} -> {dst}", flush=True)
     req = urllib.request.Request(url, headers={"User-Agent": "halogen-loom-prepare/1.0"})
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     tmp = dst.with_suffix(dst.suffix + ".part")
     try:
+        written = 0
+        hasher = hashlib.sha256()
         with urllib.request.urlopen(req, timeout=120) as resp, open(tmp, "wb") as out:
-            shutil.copyfileobj(resp, out, length=8 * 1024 * 1024)
+            expected_len = _header_int(resp.headers, "Content-Length")
+            if expected_len is None:
+                expected_len = _header_int(resp.headers, "X-Linked-Size")
+            expected_sha = _header_sha256(resp.headers)
+            while True:
+                chunk = resp.read(8 * 1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                written += len(chunk)
+                if expected_sha:
+                    hasher.update(chunk)
+        if written == 0:
+            raise SystemExit(f"Empty download from {repo} ({remote})")
+        if expected_len is not None and written != expected_len:
+            raise SystemExit(
+                f"Incomplete download for {repo} ({remote}): received {written} of {expected_len} bytes"
+            )
+        if expected_sha and hasher.hexdigest().lower() != expected_sha:
+            raise SystemExit(
+                f"SHA-256 mismatch downloading {repo} ({remote}): "
+                f"got {hasher.hexdigest().lower()}, expected {expected_sha}"
+            )
+        if dst.suffix == ".safetensors":
+            _verify_safetensors_size(tmp, written)
         tmp.replace(dst)
     except urllib.error.HTTPError as exc:
         tmp.unlink(missing_ok=True)
@@ -85,30 +170,33 @@ def download_hf(repo: str, rev: str, remote: str, dst: Path, token: str | None) 
                 f"HTTP {exc.code} downloading {repo} ({remote}).\n"
                 f"If this is a gated repository (such as facebook/dinov3-vitl16-pretrain-lvd1689m),\n"
                 f"accept its license on https://huggingface.co/{repo} and export HF_TOKEN=<your_token>\n"
-                f"(or pass --dinov3-repo <mirror>)."
+                f"(or pass --dinov3-repo <mirror> --dinov3-rev <commit>)."
             ) from None
         raise SystemExit(f"HTTP {exc.code} downloading {url}: {exc.reason}") from None
-    except Exception:
+    except BaseException:
         tmp.unlink(missing_ok=True)
         raise
 
 
-def save_file_atomic(tensors: Dict[str, torch.Tensor], dst: Path) -> None:
+def save_file_atomic(tensors: Dict[str, "torch.Tensor"], dst: Path) -> None:
+    _, _, save_file = _require_torch()
     tmp = dst.with_suffix(dst.suffix + ".part")
     try:
         save_file(tensors, str(tmp))
         tmp.replace(dst)
-    except Exception:
+    except BaseException:
         tmp.unlink(missing_ok=True)
         raise
 
 
-def load_st(path: Path) -> Dict[str, torch.Tensor]:
+def load_st(path: Path) -> Dict[str, "torch.Tensor"]:
+    _, safe_open, _ = _require_torch()
     with safe_open(str(path), framework="pt", device="cpu") as f:
         return {k: f.get_tensor(k) for k in f.keys()}
 
 
 def prepare_meta(wroot: Path, out_dir: Path, force: bool) -> None:
+    torch, _, _ = _require_torch()
     dst = out_dir / "t3d_meta.safetensors"
     if not force and dst.exists() and dst.stat().st_size > 0:
         print(f"  [cached] {dst}")
@@ -142,6 +230,7 @@ def prepare_ss_dec(wroot: Path, out_dir: Path, force: bool) -> None:
 
 
 def prepare_birefnet(wroot: Path, out_dir: Path, force: bool) -> None:
+    torch, _, _ = _require_torch()
     dst = out_dir / "birefnet_cl.safetensors"
     if not force and dst.exists() and dst.stat().st_size > 0:
         print(f"  [cached] {dst}")
@@ -203,6 +292,7 @@ def main() -> int:
     ap.add_argument("--offline", action="store_true", help="Skip downloads; convert existing weights/ only")
     ap.add_argument("--force", action="store_true", help="Rebuild derived parameter/*.safetensors even if present")
     args = ap.parse_args()
+    _require_torch()
 
     wroot = args.pkg_dir / "weights"
     proot = args.pkg_dir / "parameter"

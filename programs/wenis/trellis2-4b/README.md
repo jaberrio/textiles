@@ -22,7 +22,7 @@ HF_TOKEN=<your_hf_token> python3 "$HOME/models/trellis2-4b-pkg/prepare_weights.p
   --pkg-dir "$HOME/models/trellis2-4b-pkg"
 ```
 
-*(Accept the gated Meta DINOv3 license on Hugging Face for `facebook/dinov3-vitl16-pretrain-lvd1689m`, or pass `--dinov3-repo <mirror>`.)*
+*(Accept the gated Meta DINOv3 license on Hugging Face for `facebook/dinov3-vitl16-pretrain-lvd1689m`, or pass `--dinov3-repo <mirror> --dinov3-rev <commit>`.)*
 
 ## Run on halogen
 

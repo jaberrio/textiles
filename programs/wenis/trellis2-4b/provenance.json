@@ -67,6 +67,6 @@
       "license": "MIT"
     }
   ],
-  "loom_version": "0.3.0 + mesh v1 (hrx-system 992df8f503)",
-  "tested_with": "halogen-flash-server main (e13802b59e, mesh v1, 512 and 1024 watertight PBR GLB + raw escape hatch, gfx1151)"
+  "loom_version": "0.3.0 (mesh v1)",
+  "tested_with": "halogen-flash-server 0.25.0 (mesh v1, 512 and 1024 watertight PBR GLB + raw escape hatch, gfx1151)"
 }
