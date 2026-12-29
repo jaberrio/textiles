@@ -36,6 +36,7 @@ def check_package(tmp):
     bad.write_bytes(b"wrong revision")
     wrong = copy.deepcopy(card)
     wrong["origins"]["dflash"]["revision"] = "0" * 40
+    patched_files = ("program/llm.loom", "program/storage.loom", "program/control.loom", "weights.loom")
     for variant, origin in variants.items():
         assert draft.TARGETS[origin["repository"]] == origin["revision"]
         staged = tmp / variant
@@ -51,7 +52,10 @@ def check_package(tmp):
                 assert message in str(exc), exc
             else:
                 raise AssertionError(f"accepted invalid {variant} settings")
+            for path in patched_files:
+                assert (staged / path).read_bytes() == (SOURCE / path).read_bytes(), path
         assert not (staged / "draft").exists()
+        draft.apply_sources(staged)
     package = tmp / "stock"
     text = (package / "program/llm.loom").read_text()
     assert text == (tmp / "abliterated/program/llm.loom").read_text()
@@ -96,7 +100,7 @@ def check_package(tmp):
     nested = checkout / "models" / "staged"
     shutil.copytree(SOURCE, nested)
     draft.apply_sources(nested)
-    for path in ("program/llm.loom", "program/storage.loom", "program/control.loom", "weights.loom"):
+    for path in patched_files:
         assert (package / path).read_bytes() != (SOURCE / path).read_bytes(), path
         assert (nested / path).read_bytes() == (package / path).read_bytes(), path
 

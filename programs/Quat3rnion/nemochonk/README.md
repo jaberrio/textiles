@@ -8,18 +8,63 @@
 ![NemoChonk prefill at 32k went from 1,032.37 to 3,126.58 tokens per second, Dec 18–28, 2026.](../../../docs/progression/Quat3rnion/nemochonk-prefill.svg)
 <!-- progression:end -->
 
-This Loom 0.3.0 package for AMD Strix Halo (gfx1151) uses an
-optimized **mixed-precision WMMA + FP16-attention conversion** of the
-[stock checkpoint](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/tree/8b1fcd46eae2d962c3ccdab0d1dc929990ac2a07)
-or the [abliterated checkpoint](https://huggingface.co/Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-abliterated/tree/945f590642a107e70afecc58303282876cf4a112)
-with **up to 16 concurrent sessions × 1,048,576-token (1M) context via
-block-32 Q8_0 KV + indexer caches (`rows = 8`, `max_sessions = 16`,
-`context_capacity = 1048576`)**, **hybrid 6-gram + MTP speculative drafting
-(`draft_depth = 7`)**, and **in-place coalesced MXFP4 MoE packing (31 text files, 65.5 GiB)**. The Pixtral image component uses
-one additional BF16 file (3.11 GiB) for the 30-layer encoder, 2 × 2 patch
-merger, and language adapter.
-The abliterated variant can reduce safeguards and affect accuracy. Review the
-[Mistral license](MISTRAL-LICENSE.md) before use.
+NemoChonk runs on AMD Strix Halo (gfx1151) with Loom 0.3.0 and Halogen 0.24.2.
+The prepared weights take about **68.6 GiB** across 31 text files and one
+Pixtral image file. Allow additional memory for the cache and workspace.
+
+## Install and run
+
+From the repository root, follow the [installer prerequisites](../../../README.md#install-and-run-a-program)
+and start the stock model with four available slots.
+
+```bash
+python3 tools/install.py Quat3rnion/nemochonk --variant stock --run
+```
+
+The [stock conversion](https://huggingface.co/Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-Halogen-Loom)
+uses the [stock checkpoint](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/tree/8b1fcd46eae2d962c3ccdab0d1dc929990ac2a07).
+For the [abliterated conversion](https://huggingface.co/Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-abliterated-Halogen-Loom),
+use `--variant abliterated`. The [abliterated checkpoint](https://huggingface.co/Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-abliterated/tree/945f590642a107e70afecc58303282876cf4a112)
+can reduce safeguards and affect accuracy. Both variants use the same Pixtral
+weights. Review the [Mistral license](MISTRAL-LICENSE.md) before use.
+
+### Capacity and memory
+
+- **Sessions** — The installer defaults to four. Use `--slots 2`, `--slots 8`
+  or `--slots 16` to change it. Keep `HALOGEN_KV_SLOTS` at or below 16,
+  the kernel limit.
+- **Context** — Each session supports up to 1,048,576 tokens. Sessions share
+  a memory pool. At 6,120 cache bytes per token, 16 independent full contexts
+  would require **95.6 GiB for cache alone**, exceeding 128 GiB together with
+  the weights. Shorter histories and shared prefix pages reduce that cost.
+- **Token limits** — Prefill processes up to 8,192 tokens per command. The
+  installer separately sets the default output length to 8,192 tokens and
+  caps it at 65,536.
+
+### Optional adaptive DFlash2 drafting on Strix Halo
+
+From the repository root, add `--dflash` to the normal install. Use
+Python 3.11+ with NumPy and the Hugging Face CLI (`hf`).
+
+```bash
+python3 -m pip install numpy
+python3 tools/install.py Quat3rnion/nemochonk --dflash \
+  --repo "$PWD" --ref "$(git branch --show-current)"
+"$HOME/models/textiles/Quat3rnion/nemochonk-dflash/run.sh"
+```
+
+Stock is the default. With `--variant abliterated`, launch
+`nemochonk-abliterated-dflash/run.sh` instead. Both install separately
+from the standard packages. The installer downloads a 1.12 GB
+[DFlash2 checkpoint](https://huggingface.co/tlwu/NemoChonk-Nano-95B-A7B-DFlash2/tree/9ab9d4aa5aa89e631f4f2e8b640e96e03943abd6)
+and builds 541 MB of draft files locally. To reuse a downloaded checkpoint,
+add `--dflash-checkpoint /path/to/model.safetensors`.
+
+<details>
+<summary>How the graph works — weights, prefill, drafting and verification</summary>
+
+The 30-layer Pixtral encoder, 2 × 2 patch merger and language adapter use
+one 3.11 GiB BF16 file.
 
 The conversion retains BF16 weights for dense prefill and the original MXFP4
 codes and scales for routed experts, packing all 116 routed-expert `w1` and `w2`
@@ -34,29 +79,28 @@ weights, packing MXFP4 expert panels in-place, and aligning Q4_0 codes and
 scales change their layout, not their values.
 
 The default graph uses:
+
 - **1M-context block-32 Q8_0 KV + indexer caches (`rows = 8`,
   `max_sessions = 16`, `context_capacity = 1,048,576`)**: Each sparse attention
   layer stores symmetric block-32 Q8_0 planes (`i8` data + `f16` scales: 272 B/tok K,
   272 B/tok V, 136 B/tok indexer = 680 B/tok/layer vs 2,560 B/tok FP32, a
   3.76× compression). The planes live in Loom's paged cache, 64 positions to a
-  page. A lane uses 6,120 bytes per token it holds, drafter included, so short
-  prompts need little memory and up to 16 concurrent sessions fit comfortably in
-  128 GiB UMA (lanes that share a prefix share its pages). Decode/verify score
+  page. Sessions with a common prefix can share pages. Decode/verify score
   kernels (`dsa*_score*`, including 8-slot `dsa16c_*`, 16-slot `dsa32c_*`, and
   `dsa{8,16p}*_carry_*`) use dynamic-bound strided loops with `max_pos >= 2048`
   zero-iteration short-circuit, paired with streaming radix top-2048 selection
   (`dsa*_select_k`) over up to 1M keys. Linear-attention states and attention
   accumulators remain FP32.
-- **Prefill (4,096-token chunks, multi-span aware)**: Register-B BF16 WMMA
+- **Prefill (up to 8,192 tokens per command, multi-span aware)**: Register-B BF16 WMMA
   routed experts (`pp_moe_w1` / `pp_moe_w2`) reading in-place coalesced MXFP4
   weights. A parallel histogram, prefix scan and scatter group routes by
   expert. Each workgroup reuses decoded weights for up to 128 routes.
+  The wide path shares routed projections across two 4,096-token panels.
   Both projections load activations only for live routes. The final mix
   sums the ten contributions in router order. The sparse indexer
   (`dsa512_score_m` / `dsa512_select_k`) scores 512 queries per slice into a
-  512 MiB u16 score scratch buffer (256 score and selection launches per
-  4,096-token chunk across both prefill paths) and supports all 8 resident
-  lanes. Prefill also uses
+  512 MiB u16 score scratch buffer. Each 4,096-token panel uses 64 score
+  launches and 64 selection launches. Prefill also uses
   4,096-token FP16-WMMA sparse attention with
   Q8_0 dequantizing pack (`dsa2048_wmma_pack_m`), FP16 GDP Q/K/V intermediates with
   64-row/WG multi-span depthwise conv (`batch_gdp_conv_{q,k,v}_m`), 2-Stage
@@ -79,28 +123,24 @@ The default graph uses:
   on an exact 6-gram+ hit it drafts up to 7 continuation tokens (`sc == 1`) or
   3 per lane (`sc == 2`) and skips the S=1 MTP neural pass via gated kernels
   (`*_g` + `mtp_short_head_{1,2,4,8}` early exit); on a miss it falls back to
-  MTP drafting with zero prose regression.
+  MTP drafting.
 - **Compacted dynamic verification & warm (`v8c`, `v16c`, `v32c`, `warm_c32`, gap-free `vpf`)**:
   1–4-lane verification (`<= 8` live tokens) compacts into `v8c`; 5–8-lane
   verification (`<= 16` live tokens, each plain span `<= 8`) compacts into
   `v16c` (`map_tokens_c16`, 2-barrier `v16c_gdp_fused`, full WMMA projections,
-  fused 1-WG `v16_moe_route_dedup`, indirect `v16_moe_w1`, split cold/hot WMMA
-  `v16_moe_w2_{cold,hot_wmma}`, `dsa16c_*`, WMMA `p8` proposer); 9–16-lane
+  fused 1-WG `v16_moe_route_dedup`, split cold/hot paths for
+  `v16_moe_w1_{cold,hot_wmma}` and `v16_moe_w2_{cold,hot_wmma}`,
+  `dsa16c_*`, WMMA `p8` proposer); 9–16-lane
   verification (`<= 32` live tokens, each plain span `<= 8`) compacts into
   2-M-tile `v32c` (`map_tokens_c32`, `v32c_gdp_fused`, 2-M-tile WMMA dense
   projections & 453 MB LM head, `v32_moe_*`, `dsa32c_*`, `p16` proposer, and
-  16-slot DFlash2). Mixed prefill+decode epochs exceeding the compact capacity or
+  16-slot DFlash2 when enabled). Mixed prefill+decode epochs exceeding the compact capacity or
   containing a plain span longer than 8 tokens route cleanly through gap-free
   `vpf_pack_meta` / `vpf_pack_tokens` / `vpf_scatter_export`.
 
-It supports up to **16 concurrent requests**, a **1,048,576-token (1M)** context
-per lane and 4,096-token prefill chunks. The preset sets `rows` to 8 and
-`max_sessions` to 16. Do not set `HALOGEN_KV_SLOTS` above 16: it replaces that
-limit, and the kernels serve at most 16 lanes. The installer defaults to
-`HALOGEN_KV_SLOTS=4` for conservative memory usage; pass `--slots 8`,
-`--slots 16`, or `--slots 2` to `tools/install.py` to select 8, 16, or 2
-concurrent sessions (all NemoChonk installs use Halogen 0.24.2). The installer
-sets a default output limit of 8,192 tokens and a cap of 65,536 tokens.
+</details>
+
+## Conversation state
 
 ### Named conversations
 
@@ -127,9 +167,9 @@ root to check four keeps, serial and concurrent resumes, and cleanup.
 
 ### Cache retention
 
-The `chat` preset keeps **two prefix checkpoints** in memory in addition
-to four live lanes. It does not reserve extra named session entries.
-The engine can reuse a live conversation without a prefix checkpoint.
+The `chat` preset keeps **two automatic prefix checkpoints** alongside
+the configured live lanes and four named checkpoints. The engine can
+reuse a live conversation without a prefix checkpoint.
 Send the complete message history, including the assistant's returned
 `reasoning_content` when present. A changed or incomplete history can
 require prefill again. Two checkpoints cannot cover every branch of four
@@ -145,9 +185,8 @@ A checkpoint holds about 40 MB of recurrent state and drafter history, plus
 6,120 bytes per token of the prompt. That is about 65 MB for 4,096 tokens,
 396 MB for 58,000 and 6.5 GB for a full 1M context (calculated, not
 measured). In memory, a checkpoint and the lanes that use it share pages.
-Disk caching is **off by default**. To enable it with
-Halogen 0.23.11, use the installer's `--cache-dir` option, or add these
-options to the manual launch command before the image name:
+Disk caching is **off by default**. To enable it, use the installer's
+`--cache-dir` option or add these options to the manual launch command before the image name:
 
 ```bash
 -v "$CACHE:/cache:rw" -e HALOGEN_CACHE_DIR=/cache -e HALOGEN_CACHE_DISK_GIB=64
@@ -197,32 +236,6 @@ kernels without a GPU. To check an idle server, run
 `--lanes`.
 
 ## Prepare a local package
-
-For ready-to-use weights, follow the [installer instructions](../../../README.md#install-and-run-a-program).
-The default is [stock](https://huggingface.co/Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-Halogen-Loom).
-Use `--variant abliterated` for the [abliterated conversion](https://huggingface.co/Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-abliterated-Halogen-Loom).
-Both packages use the same Pixtral weights.
-
-### Optional adaptive DFlash2 drafting on Strix Halo
-
-From the repository root, add `--dflash` to the normal install. Use
-Python 3.11+ with NumPy and the Hugging Face CLI (`hf`).
-
-```bash
-python3 -m pip install numpy
-python3 tools/install.py Quat3rnion/nemochonk --dflash \
-  --repo "$PWD" --ref "$(git branch --show-current)"
-"$HOME/models/textiles/Quat3rnion/nemochonk-dflash/run.sh"
-```
-
-Stock is the default. With `--variant abliterated`, launch
-`nemochonk-abliterated-dflash/run.sh` instead. Both install separately
-from the standard packages. The installer downloads a 1.12 GB
-[DFlash2 checkpoint](https://huggingface.co/tlwu/NemoChonk-Nano-95B-A7B-DFlash2/tree/9ab9d4aa5aa89e631f4f2e8b640e96e03943abd6)
-and builds 541 MB of draft files locally. To reuse a downloaded checkpoint,
-add `--dflash-checkpoint /path/to/model.safetensors`.
-
-### Manual preparation
 
 Run the commands from this folder with Python 3.11 or later and the Hugging
 Face CLI (`hf`). Keep the checkpoint and output **outside the repository**.
@@ -281,7 +294,7 @@ python3 variants/pack_wmma.py "$PACKAGE" --verify-only
 Use a host with the AMD GPU available. Allow memory for the 68.6 GiB of
 weights, the image encoder workspace, and the Q8_0 caches. The memory
 measurements below apply only to text inference before the Pixtral change.
-These settings target Halogen 0.23.11.
+The manual command below uses Halogen 0.24.2 with eight sessions.
 Use package-native mode and the root tokenizer. The package renders Mistral
 v15 tool calls and separates reasoning from the answer. For image input,
 use `image_url` parts with base64 `data:` URLs, not remote URLs. A request
@@ -311,13 +324,15 @@ These inputs can differ from Tekken. To check the tables, text prompts and
 image boundaries, run `python3 tools/test-nemochonk-digits.py` from the
 repository root with Loom 0.3.0 on `PATH` and `tokenizers` installed.
 
+### Launch and verify
+
 The Loom policy supports `low`, `high` (default), and `max`.
 Halogen 0.23.8 does not forward `reasoning_effort` for Mistral, so the policy
 uses `high`. Its native API accepts only `auto` and `none` for `tool_choice`.
 If you previously installed the token-mode package, update the package files
 and replace the old `run.sh` with the command below. Remove any external
 tokenizer, template, and thinking overrides. Leave `HALOGEN_CTX` and
-`HALOGEN_ROPE_YARN` unset. Halogen 0.23.11 reads the native 1,048,576-token
+`HALOGEN_ROPE_YARN` unset. Halogen reads the native 1,048,576-token
 context from the Loom preset. Check `slot_ctx` and `slots` in `/health`.
 
 ```bash
@@ -363,10 +378,11 @@ matched the baseline for those requests and four code and math requests.
 Run `python3 tools/test-prefill-moe.py --help` from the repository root
 for the isolated layer comparison.
 
-### Earlier token-mode measurements
+<details>
+<summary>Earlier token-mode measurements on Halogen 0.23.8</summary>
 
-These measurements use the previous token-mode setup, not the native chat policy.
-Halogen 0.23.8, Radeon 8060S (gfx1151, 125 GiB UMA), greedy
+These measurements used the earlier token-mode setup with Halogen 0.23.8,
+Radeon 8060S (gfx1151, 125 GiB UMA), greedy
 decoding, uncached requests, `rows = 4`,
 `context_capacity = 1,048,576`, `draft_depth = 7` (hybrid 6-gram + MTP),
 31-file in-place coalesced weights (`65.5 GiB`, **79 GiB total memory used /
@@ -406,6 +422,8 @@ Each cell is **prefill / decode** in tokens/s on Halogen 0.23.8 (`rows = 4`,
 - **Sampling:** Requests at `temperature = 0` and `temperature = 0.7`
   completed. This version ignored the temperature, so all of its results are
   greedy.
+</details>
+
 
 See [provenance](provenance.json) and
 [attention credits](variants/wmma_attention_src/CREDITS.md).

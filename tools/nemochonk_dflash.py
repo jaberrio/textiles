@@ -295,6 +295,7 @@ def source_fragments(directory):
 def apply_sources(package):
     """Assemble only the staged package. The standard program stays usable as-is."""
     directory = package / "variants/dflash"
+    # Keep this patch self-contained for installers selecting a different --ref.
     patch = directory / "integration.patch"
     if not patch.is_file():
         raise ValueError("This Textiles ref does not include the NemoChonk DFlash2 variant")
@@ -339,7 +340,8 @@ def prepare(package, card, origin, checkpoint):
         raise ValueError("DFlash2 requires a pinned stock or abliterated NemoChonk target")
     if card["origins"].get("dflash") != {"kind": "hf", "repository": REPO, "revision": REV}:
         raise ValueError("The selected ref does not declare the supported DFlash2 revision")
-    apply_sources(package)
+    if not (package / "variants/dflash/integration.patch").is_file():
+        raise ValueError("This Textiles ref does not include the NemoChonk DFlash2 variant")
     if checkpoint is None:
         root = package.parent / "checkpoint"
         subprocess.run(
@@ -348,6 +350,7 @@ def prepare(package, card, origin, checkpoint):
         checkpoint = root / "model.safetensors"
     if sha(checkpoint) != DRAFT_SHA:
         raise ValueError("Unexpected DFlash2 checkpoint. Use model.safetensors from " + REPO + "@" + REV)
+    apply_sources(package)
     return checkpoint
 
 

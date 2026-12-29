@@ -1,6 +1,6 @@
 # WMMA attention
 
-`dsa64_wmma.loom` adapts `@nc_dsa_prefill_sparse_wmma` by nc-kernels from
+The experimental WMMA attention prototype adapted `@nc_dsa_prefill_sparse_wmma` by nc-kernels from
 [loom-fun/NemoChonk-Nano-95B-A7B-Preview-loom](https://huggingface.co/loom-fun/NemoChonk-Nano-95B-A7B-Preview-loom/blob/db785d3edb895a77bfd2b6e63cd87819823e73a2/program/kernel/nc_dsa_attn.loom),
 revision `db785d3edb895a77bfd2b6e63cd87819823e73a2`. The upstream README
 declares MIT. See `LICENSE`. The adaptation uses 64 query rows, flat FP32
