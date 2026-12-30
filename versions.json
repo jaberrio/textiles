@@ -1,0 +1,58 @@
+{
+  "model": "Quat3rnion/nemochonk",
+  "machine": "ASUS ROG Flow Z13 GZ302EA, Ryzen AI Max+ 395, Radeon 8060S, 128 GB",
+  "kernel": "7.4.0-070400-generic",
+  "gpu_mhz": 2400,
+  "fabric_mhz": 2000,
+  "power_w": {
+    "fields": [
+      "SPL",
+      "SPPT",
+      "FPPT"
+    ],
+    "asus_readback": [
+      60,
+      75,
+      86
+    ],
+    "boot_request": [
+      70,
+      75,
+      80
+    ]
+  },
+  "textiles": {
+    "main": "0ed2a952760546541b7383691a772f1563add869",
+    "head": "d19aaf500946b6437678eed275af6d00423307de"
+  },
+  "halogen": {
+    "version": "0.27.0",
+    "image": "ghcr.io/peonist-ai/halogen-flash-server@sha256:b67fcd841c17e2a478eb76b1baaeae462038b9cdfe24087d14164196f2713f87",
+    "engine": "loom-0.3.0+halogen",
+    "package_context_capacity": 1048576,
+    "package_prefill_capacity": 8192,
+    "rendered_sampler_sha256": {
+      "main": "c3751bd30b36a4d00d6c7b73bdcbdf103d788aa35164c9ce74946092bc4218d0",
+      "head": "c4afdbcb72d5c2851b5efeb259ede33fe3f67d192c126a93da561867d552d3b6"
+    }
+  },
+  "model_source": "Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-Halogen-Loom@fe2c2ccf32ad2f8170a155b143a82b1413fe6916",
+  "draft_source": "tlwu/NemoChonk-Nano-95B-A7B-DFlash2@9ab9d4aa5aa89e631f4f2e8b640e96e03943abd6",
+  "calibration_threads": 6,
+  "sha256_both_packages": {
+    "draft/dflash-context.safetensors": "151115b5c73c8f6b5979087aa3e606cb9dd01b56410e442121f36dacd47b1090",
+    "draft/dflash-graph.safetensors": "e6661c6756f689f4976efc339b4059c5ceb76e7e94a63a2a27d97f9fddd141f4"
+  },
+  "betterbench": {
+    "version": "26.12.2.2",
+    "corpus": "1.0",
+    "corpus_hash": "e332dceff176d033",
+    "seed": 1085,
+    "reasoning_effort": "low",
+    "temperature": 0.7,
+    "top_p": 0.95,
+    "top_k": 20,
+    "passes_per_category": 20,
+    "warmup_per_category": 3
+  }
+}
