@@ -92,8 +92,10 @@ def emit_w4_lin_prequant(lines, name_prefix: str, M: int, K: int, G: int, out_va
     lines.append(f'  {wq} = command.parameter %weights, "{name_prefix}.wq" : view<{wq_bytes}xi8>')
     lines.append(f'  {wsc} = command.parameter %weights, "{name_prefix}.wsc" : view<{wsc_bytes}xi8>')
     lines.append("  scf.if %use_wmma {")
+    assert (K, G) == (2560, 256)
+    w4_suffix = "_q8" if prefill_is_a8 else ""
     lines.append(
-        f"    kernel.launch @agnes_w4_wmma[%c_{m_t128}, %T_t64](%c_{M}, %c_{nkg}, %c_{ksteps}, %T, %T_pad, {a8_flag}, %w4_xqh, %w4_xql, %w4_xsc, {wq}, {wsc}, {out_var}) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<{wq_bytes}xi8>, view<{wsc_bytes}xi8>, buffer)"
+        f"    kernel.launch @agnes_w4_wmma{w4_suffix}[%c_{m_t128}, %T_t64](%c_{M}, %c_{nkg}, %c_{ksteps}, %T, %T_pad, {a8_flag}, %w4_xqh, %w4_xql, %w4_xsc, {wq}, {wsc}, {out_var}) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<{wq_bytes}xi8>, view<{wsc_bytes}xi8>, buffer)"
     )
     lines.append("  } else {")
     lines.append("    scf.if %use_t4 {")

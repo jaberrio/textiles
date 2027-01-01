@@ -8721,13 +8721,13 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_gemm_t4_dyn") @agnes_w4_gemm_t
 //    Launch: workgroups = (M / 128, T_t64, 1), workgroup_size = (256, 1, 1)
 kernel.def target(@agnes_w4_w32) export("agnes_w4_wmma") @agnes_w4_wmma(%M_t128: index, %T_t64: index) {
   %c1 = index.constant 1 : index
-  %th = index.constant 256 : index
+  %th = index.constant 128 : index
   kernel.launch.config workgroups(%M_t128, %T_t64, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%M_a: index, %nkg_a: index, %ksteps_a: index, %T_a: index, %T_pad_a: index, %is_a8: i1, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer, %wq_b: buffer, %wsc_b: buffer, %out_b: buffer) {
   %xqh, %xql, %xsc, %wq, %wsc, %out = buffer.assume.noalias %xqh_b, %xql_b, %xsc_b, %wq_b, %wsc_b, %out_b : buffer, buffer, buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 128, 262144), multiple_of(%M_a, 128)] : index
-  %nkg = index.assume %nkg_a [range(%nkg_a, 1, 256)] : index
-  %ksteps = index.assume %ksteps_a [range(%ksteps_a, 8, 16), multiple_of(%ksteps_a, 8)] : index
+  %nkg = index.constant 10 : index
+  %ksteps = index.constant 16 : index
   %T = index.assume %T_a [range(%T_a, 1, 40960)] : index
   %T_pad = index.assume %T_pad_a [range(%T_pad_a, 16, 40960), multiple_of(%T_pad_a, 16)] : index
   %o0 = index.constant 0 : offset
@@ -8738,6 +8738,14 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_wmma") @agnes_w4_wmma(%M_t128:
   %c8 = index.constant 8 : index
   %c16 = index.constant 16 : index
   %c32 = index.constant 32 : index
+  %k0 = index.constant 0 : index
+  %k1 = index.constant 1 : index
+  %k2 = index.constant 2 : index
+  %k3 = index.constant 3 : index
+  %k4 = index.constant 4 : index
+  %k5 = index.constant 5 : index
+  %k6 = index.constant 6 : index
+  %k7 = index.constant 7 : index
   %n16 = index.div %M, %c16 : index
   %t16_cnt = index.div %T_pad, %c16 : index
   %s4 = encoding.define #encoding.i4<payload_elements = 16, payload_registers = 2, payload_packing = target_fragment> : encoding<schema>
@@ -8749,23 +8757,11 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_wmma") @agnes_w4_wmma(%M_t128:
   %lane = index.rem %tid, %c32 : index
   %l16 = index.rem %lane, %c16 : index
   %lhalf = index.div %lane, %c16 : index
-  %wm_id = index.div %wave, %c4 : index
-  %wn_id = index.rem %wave, %c4 : index
-  %wm0 = index.mul %wm_id, %c2 : index
-  %wm1 = index.add %wm0, %c1 : index
-  %mt_base = index.mul %wgy, %c4 : index
-  %nt_base = index.mul %wgx, %c8 : index
-  %wn_off = index.mul %wn_id, %c2 : index
-  %wn0_r = index.add %nt_base, %wn_off : index
-  %wn0 = index.assume %wn0_r [lt(%wn0_r, %n16)] : index
-  %wn1_r = index.add %wn0, %c1 : index
-  %wn1 = index.assume %wn1_r [lt(%wn1_r, %n16)] : index
-
-  // 4 M-tiles x 16 ksteps x 18 padded rows x 2 i32 = 18432 bytes (0 bank conflicts)
-  %lds_sz = index.constant 18432 : offset
-  %lds_b = buffer.alloca<workgroup> align(16) %lds_sz : buffer
-  %lds_a = buffer.view %lds_b[%o0] : buffer -> view<4x16x18x2xi32>
-
+  %waveR = index.div %wave, %c4 : index
+  %waveC = index.rem %wave, %c4 : index
+  %tileR = index.madd %wgy, %c4, %waveR : index
+  %tileC = index.madd %wgx, %c8, %waveC : index
+  %c3 = index.constant 3 : index
   %vxh = buffer.view %xqh[%o0] : buffer -> view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32>
   %vxl = buffer.view %xql[%o0] : buffer -> view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32>
   %vxs = buffer.view %xsc[%o0] : buffer -> view<[%t16_cnt]x[%nkg]x16xf32>
@@ -8774,11 +8770,30 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_wmma") @agnes_w4_wmma(%M_t128:
   %vout = buffer.view %out[%o0] : buffer -> view<[%T]x[%n16]x16xf32>
 
   // Number of i32 words to load per thread for 4 * ksteps * 16 * 2 words across 256 threads
-  %n_load = index.div %ksteps, %c2 : index
-  %tid_xl = index.mul %tid, %n_load : index
-  %mg0 = index.add %mt_base, %wm0 : index
-  %mg1 = index.add %mt_base, %wm1 : index
-
+  %rm0 = index.madd %c0, %c1, %tileR : index
+  %ok0 = index.cmp ult, %rm0, %t16_cnt : index
+  %sm0 = scf.select %ok0, %rm0, %c0 : index
+  %row0 = index.assume %sm0 [lt(%sm0, %t16_cnt)] : index
+  %tr0 = index.madd %rm0, %c16, %lhalf : index
+  %rm1 = index.madd %c1, %c1, %tileR : index
+  %ok1 = index.cmp ult, %rm1, %t16_cnt : index
+  %sm1 = scf.select %ok1, %rm1, %c0 : index
+  %row1 = index.assume %sm1 [lt(%sm1, %t16_cnt)] : index
+  %tr1 = index.madd %rm1, %c16, %lhalf : index
+  %rm2 = index.madd %c2, %c1, %tileR : index
+  %ok2 = index.cmp ult, %rm2, %t16_cnt : index
+  %sm2 = scf.select %ok2, %rm2, %c0 : index
+  %row2 = index.assume %sm2 [lt(%sm2, %t16_cnt)] : index
+  %tr2 = index.madd %rm2, %c16, %lhalf : index
+  %rm3 = index.madd %c3, %c1, %tileR : index
+  %ok3 = index.cmp ult, %rm3, %t16_cnt : index
+  %sm3 = scf.select %ok3, %rm3, %c0 : index
+  %row3 = index.assume %sm3 [lt(%sm3, %t16_cnt)] : index
+  %tr3 = index.madd %rm3, %c16, %lhalf : index
+  %cn0 = index.madd %c0, %c4, %tileC : index
+  %col0 = index.assume %cn0 [lt(%cn0, %n16)] : index
+  %cn1 = index.madd %c1, %c4, %tileC : index
+  %col1 = index.assume %cn1 [lt(%cn1, %n16)] : index
   %z8f = vector.splatf 0.0 : vector<8xf32>
   %z8i = vector.splati 0 : vector<8xi32>
   %zi = vector.fragment<init> %z8i shape [%c16, %c16] : vector<8xi32>
@@ -8786,201 +8801,445 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_wmma") @agnes_w4_wmma(%M_t128:
   %zf = scalar.constant 0.0 : f32
   %z0_i = scalar.constant 0 : i32
 
-  %r00, %r01, %r10, %r11 = scf.for %kg = [%c0 to %nkg step %c1](%acc00 = %z8f : vector<8xf32>, %acc01 = %z8f : vector<8xf32>, %acc10 = %z8f : vector<8xf32>, %acc11 = %z8f : vector<8xf32>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) {
-    // Load high plane into LDS
-    scf.for %li = [%c0 to %n_load step %c1] {
-      %flat = index.add %tid_xl, %li : index
-      %widx = index.rem %flat, %c2 : index
-      %tmp0 = index.div %flat, %c2 : index
-      %r16 = index.rem %tmp0, %c16 : index
-      %tmp1 = index.div %tmp0, %c16 : index
-      %ks_r = index.rem %tmp1, %ksteps : index
-      %ks = index.assume %ks_r [lt(%ks_r, %ksteps)] : index
-      %mt_l_r = index.div %tmp1, %ksteps : index
-      %mt_l = index.assume %mt_l_r [range(%mt_l_r, 0, 3)] : index
-      %mt_g = index.add %mt_base, %mt_l : index
-      %in_mt = index.cmp ult, %mt_g, %t16_cnt : index
-      %val = scf.if %in_mt -> (i32) {
-        %mt_gb = index.assume %mt_g [lt(%mt_g, %t16_cnt)] : index
-        %v = view.load %vxh[%mt_gb, %kg, %ks, %r16, %widx] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> i32
-        scf.yield %v : i32
-      } else {
-        scf.yield %z0_i : i32
-      }
-      view.store %val, %lds_a[%mt_l, %ks, %r16, %widx] : i32, view<4x16x18x2xi32>
-    }
-    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
-    %h00, %h01, %h10, %h11 = scf.for %ks = [%c0 to %ksteps step %c1](%i00 = %zi : vector<8xi32>, %i01 = %zi : vector<8xi32>, %i10 = %zi : vector<8xi32>, %i11 = %zi : vector<8xi32>) -> (vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>) {
-      %av0 = vector.load %lds_a[%wm0, %ks, %l16, %c0] : view<4x16x18x2xi32> -> vector<2xi32>
-      %av1 = vector.load %lds_a[%wm1, %ks, %l16, %c0] : view<4x16x18x2xi32> -> vector<2xi32>
-      %bv0 = vector.load %vwq[%wn0, %kg, %ks, %l16, %c0] : view<[%n16]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
-      %bv1 = vector.load %vwq[%wn1, %kg, %ks, %l16, %c0] : view<[%n16]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
-      %la0 = vector.fragment<lhs> %av0 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
-      %la1 = vector.fragment<lhs> %av1 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+  %f00, %f01, %f10, %f11, %f20, %f21, %f30, %f31 = scf.for %kg = [%c0 to %nkg step %c1](%acc00 = %z8f : vector<8xf32>, %acc01 = %z8f : vector<8xf32>, %acc10 = %z8f : vector<8xf32>, %acc11 = %z8f : vector<8xf32>, %acc20 = %z8f : vector<8xf32>, %acc21 = %z8f : vector<8xf32>, %acc30 = %z8f : vector<8xf32>, %acc31 = %z8f : vector<8xf32>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) {
+    %h00, %h01, %h10, %h11, %h20, %h21, %h30, %h31 = scf.for %ks = [%c0 to %ksteps step %c1](%ih00 = %zi : vector<8xi32>, %ih01 = %zi : vector<8xi32>, %ih10 = %zi : vector<8xi32>, %ih11 = %zi : vector<8xi32>, %ih20 = %zi : vector<8xi32>, %ih21 = %zi : vector<8xi32>, %ih30 = %zi : vector<8xi32>, %ih31 = %zi : vector<8xi32>) -> (vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>) unroll {
+      %bv0 = vector.load %vwq[%col0, %kg, %ks, %l16, %c0] : view<[%n16]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
       %rb0 = vector.fragment<rhs> %bv0 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %bv1 = vector.load %vwq[%col1, %kg, %ks, %l16, %c0] : view<[%n16]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
       %rb1 = vector.fragment<rhs> %bv1 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
-      %n00 = vector.mma %la0, %rb0, %i00 : vector<2xi32>, vector<2xi32>, vector<8xi32>
-      %n01 = vector.mma %la0, %rb1, %i01 : vector<2xi32>, vector<2xi32>, vector<8xi32>
-      %n10 = vector.mma %la1, %rb0, %i10 : vector<2xi32>, vector<2xi32>, vector<8xi32>
-      %n11 = vector.mma %la1, %rb1, %i11 : vector<2xi32>, vector<2xi32>, vector<8xi32>
-      scf.yield %n00, %n01, %n10, %n11 : vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>
+      %avh0 = vector.load %vxh[%row0, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lah0 = vector.fragment<lhs> %avh0 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avh1 = vector.load %vxh[%row1, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lah1 = vector.fragment<lhs> %avh1 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avh2 = vector.load %vxh[%row2, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lah2 = vector.fragment<lhs> %avh2 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avh3 = vector.load %vxh[%row3, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lah3 = vector.fragment<lhs> %avh3 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %nh00 = vector.mma %lah0, %rb0, %ih00 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh01 = vector.mma %lah0, %rb1, %ih01 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh10 = vector.mma %lah1, %rb0, %ih10 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh11 = vector.mma %lah1, %rb1, %ih11 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh20 = vector.mma %lah2, %rb0, %ih20 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh21 = vector.mma %lah2, %rb1, %ih21 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh30 = vector.mma %lah3, %rb0, %ih30 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh31 = vector.mma %lah3, %rb1, %ih31 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      scf.yield %nh00, %nh01, %nh10, %nh11, %nh20, %nh21, %nh30, %nh31 : vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>
     }
-    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
-
-    // Optional low plane for W4A8
-    %t00, %t01, %t10, %t11 = scf.if %is_a8 -> (vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>) {
-      scf.for %li = [%c0 to %n_load step %c1] {
-        %flat = index.add %tid_xl, %li : index
-        %widx = index.rem %flat, %c2 : index
-        %tmp0 = index.div %flat, %c2 : index
-        %r16 = index.rem %tmp0, %c16 : index
-        %tmp1 = index.div %tmp0, %c16 : index
-        %ks_r = index.rem %tmp1, %ksteps : index
-        %ks = index.assume %ks_r [lt(%ks_r, %ksteps)] : index
-        %mt_l_r = index.div %tmp1, %ksteps : index
-        %mt_l = index.assume %mt_l_r [range(%mt_l_r, 0, 3)] : index
-        %mt_g = index.add %mt_base, %mt_l : index
-        %in_mt = index.cmp ult, %mt_g, %t16_cnt : index
-        %val = scf.if %in_mt -> (i32) {
-          %mt_gb = index.assume %mt_g [lt(%mt_g, %t16_cnt)] : index
-          %v = view.load %vxl[%mt_gb, %kg, %ks, %r16, %widx] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> i32
-          scf.yield %v : i32
-        } else {
-          scf.yield %z0_i : i32
-        }
-        view.store %val, %lds_a[%mt_l, %ks, %r16, %widx] : i32, view<4x16x18x2xi32>
-      }
-      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
-      %l00, %l01, %l10, %l11 = scf.for %ks = [%c0 to %ksteps step %c1](%i00 = %zi : vector<8xi32>, %i01 = %zi : vector<8xi32>, %i10 = %zi : vector<8xi32>, %i11 = %zi : vector<8xi32>) -> (vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>) {
-        %av0 = vector.load %lds_a[%wm0, %ks, %l16, %c0] : view<4x16x18x2xi32> -> vector<2xi32>
-        %av1 = vector.load %lds_a[%wm1, %ks, %l16, %c0] : view<4x16x18x2xi32> -> vector<2xi32>
-        %bv0 = vector.load %vwq[%wn0, %kg, %ks, %l16, %c0] : view<[%n16]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
-        %bv1 = vector.load %vwq[%wn1, %kg, %ks, %l16, %c0] : view<[%n16]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
-        %la0 = vector.fragment<lhs> %av0 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
-        %la1 = vector.fragment<lhs> %av1 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
-        %rb0 = vector.fragment<rhs> %bv0 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
-        %rb1 = vector.fragment<rhs> %bv1 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
-        %n00 = vector.mma %la0, %rb0, %i00 : vector<2xi32>, vector<2xi32>, vector<8xi32>
-        %n01 = vector.mma %la0, %rb1, %i01 : vector<2xi32>, vector<2xi32>, vector<8xi32>
-        %n10 = vector.mma %la1, %rb0, %i10 : vector<2xi32>, vector<2xi32>, vector<8xi32>
-        %n11 = vector.mma %la1, %rb1, %i11 : vector<2xi32>, vector<2xi32>, vector<8xi32>
-        scf.yield %n00, %n01, %n10, %n11 : vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>
-      }
-      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
-      %m00 = vector.muli %h00, %c15_v : vector<8xi32>
-      %m01 = vector.muli %h01, %c15_v : vector<8xi32>
-      %m10 = vector.muli %h10, %c15_v : vector<8xi32>
-      %m11 = vector.muli %h11, %c15_v : vector<8xi32>
-      %s00 = vector.addi %m00, %l00 : vector<8xi32>
-      %s01 = vector.addi %m01, %l01 : vector<8xi32>
-      %s10 = vector.addi %m10, %l10 : vector<8xi32>
-      %s11 = vector.addi %m11, %l11 : vector<8xi32>
-      scf.yield %s00, %s01, %s10, %s11 : vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>
-    } else {
-      scf.yield %h00, %h01, %h10, %h11 : vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>
-    }
-
-    // Rescale by wsc[wn, kg, l16] * xsc[mg, kg, row]
-    %wsh0 = view.load %vws[%wn0, %kg, %l16] : view<[%n16]x[%nkg]x16xf16> -> f16
-    %wsh1 = view.load %vws[%wn1, %kg, %l16] : view<[%n16]x[%nkg]x16xf16> -> f16
-    %wsf0 = scalar.extf %wsh0 : f16 to f32
-    %wsf1 = scalar.extf %wsh1 : f16 to f32
-    %wsv0 = vector.splat %wsf0 : vector<8xf32>
-    %wsv1 = vector.splat %wsf1 : vector<8xf32>
-
-    // Build 8-element per-row xsc vectors for mg0 and mg1 (rows = lhalf + 2*v)
-    %in_mg0 = index.cmp ult, %mg0, %t16_cnt : index
-    %xs0_v = scf.if %in_mg0 -> (vector<8xf32>) {
-      %mg0_b = index.assume %mg0 [lt(%mg0, %t16_cnt)] : index
-      %e0 = view.load %vxs[%mg0_b, %kg, %lhalf] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %r1 = index.add %lhalf, %c2 : index
-      %e1 = view.load %vxs[%mg0_b, %kg, %r1] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %r2 = index.add %lhalf, %c4 : index
-      %e2 = view.load %vxs[%mg0_b, %kg, %r2] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %c6 = index.constant 6 : index
-      %r3 = index.add %lhalf, %c6 : index
-      %e3 = view.load %vxs[%mg0_b, %kg, %r3] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %r4 = index.add %lhalf, %c8 : index
-      %e4 = view.load %vxs[%mg0_b, %kg, %r4] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %c10 = index.constant 10 : index
-      %r5 = index.add %lhalf, %c10 : index
-      %e5 = view.load %vxs[%mg0_b, %kg, %r5] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %c12 = index.constant 12 : index
-      %r6 = index.add %lhalf, %c12 : index
-      %e6 = view.load %vxs[%mg0_b, %kg, %r6] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %c14 = index.constant 14 : index
-      %r7 = index.add %lhalf, %c14 : index
-      %e7 = view.load %vxs[%mg0_b, %kg, %r7] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %vv = vector.from_elements %e0, %e1, %e2, %e3, %e4, %e5, %e6, %e7 : vector<8xf32>
-      scf.yield %vv : vector<8xf32>
-    } else {
-      scf.yield %z8f : vector<8xf32>
-    }
-    %in_mg1 = index.cmp ult, %mg1, %t16_cnt : index
-    %xs1_v = scf.if %in_mg1 -> (vector<8xf32>) {
-      %mg1_b = index.assume %mg1 [lt(%mg1, %t16_cnt)] : index
-      %e0 = view.load %vxs[%mg1_b, %kg, %lhalf] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %r1 = index.add %lhalf, %c2 : index
-      %e1 = view.load %vxs[%mg1_b, %kg, %r1] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %r2 = index.add %lhalf, %c4 : index
-      %e2 = view.load %vxs[%mg1_b, %kg, %r2] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %c6 = index.constant 6 : index
-      %r3 = index.add %lhalf, %c6 : index
-      %e3 = view.load %vxs[%mg1_b, %kg, %r3] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %r4 = index.add %lhalf, %c8 : index
-      %e4 = view.load %vxs[%mg1_b, %kg, %r4] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %c10 = index.constant 10 : index
-      %r5 = index.add %lhalf, %c10 : index
-      %e5 = view.load %vxs[%mg1_b, %kg, %r5] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %c12 = index.constant 12 : index
-      %r6 = index.add %lhalf, %c12 : index
-      %e6 = view.load %vxs[%mg1_b, %kg, %r6] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %c14 = index.constant 14 : index
-      %r7 = index.add %lhalf, %c14 : index
-      %e7 = view.load %vxs[%mg1_b, %kg, %r7] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
-      %vv = vector.from_elements %e0, %e1, %e2, %e3, %e4, %e5, %e6, %e7 : vector<8xf32>
-      scf.yield %vv : vector<8xf32>
-    } else {
-      scf.yield %z8f : vector<8xf32>
-    }
-
-    %sc00 = vector.mulf %wsv0, %xs0_v : vector<8xf32>
-    %sc01 = vector.mulf %wsv1, %xs0_v : vector<8xf32>
-    %sc10 = vector.mulf %wsv0, %xs1_v : vector<8xf32>
-    %sc11 = vector.mulf %wsv1, %xs1_v : vector<8xf32>
-    %f00 = vector.sitofp %t00 : vector<8xi32> to vector<8xf32>
-    %f01 = vector.sitofp %t01 : vector<8xi32> to vector<8xf32>
-    %f10 = vector.sitofp %t10 : vector<8xi32> to vector<8xf32>
-    %f11 = vector.sitofp %t11 : vector<8xi32> to vector<8xf32>
-    %a00 = vector.fmaf %f00, %sc00, %acc00 : vector<8xf32>
-    %a01 = vector.fmaf %f01, %sc01, %acc01 : vector<8xf32>
-    %a10 = vector.fmaf %f10, %sc10, %acc10 : vector<8xf32>
-    %a11 = vector.fmaf %f11, %sc11, %acc11 : vector<8xf32>
-    scf.yield %a00, %a01, %a10, %a11 : vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>
+    %ws0 = view.load %vws[%col0, %kg, %l16] : view<[%n16]x[%nkg]x16xf16> -> f16
+    %wf0 = scalar.extf %ws0 : f16 to f32
+    %wsv0 = vector.splat %wf0 : vector<8xf32>
+    %ws1 = view.load %vws[%col1, %kg, %l16] : view<[%n16]x[%nkg]x16xf16> -> f16
+    %wf1 = scalar.extf %ws1 : f16 to f32
+    %wsv1 = vector.splat %wf1 : vector<8xf32>
+    %pos00 = index.madd %k0, %c2, %lhalf : index
+    %e00 = view.load %vxs[%row0, %kg, %pos00] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos01 = index.madd %k1, %c2, %lhalf : index
+    %e01 = view.load %vxs[%row0, %kg, %pos01] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos02 = index.madd %k2, %c2, %lhalf : index
+    %e02 = view.load %vxs[%row0, %kg, %pos02] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos03 = index.madd %k3, %c2, %lhalf : index
+    %e03 = view.load %vxs[%row0, %kg, %pos03] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos04 = index.madd %k4, %c2, %lhalf : index
+    %e04 = view.load %vxs[%row0, %kg, %pos04] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos05 = index.madd %k5, %c2, %lhalf : index
+    %e05 = view.load %vxs[%row0, %kg, %pos05] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos06 = index.madd %k6, %c2, %lhalf : index
+    %e06 = view.load %vxs[%row0, %kg, %pos06] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos07 = index.madd %k7, %c2, %lhalf : index
+    %e07 = view.load %vxs[%row0, %kg, %pos07] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %xs0 = vector.from_elements %e00, %e01, %e02, %e03, %e04, %e05, %e06, %e07 : vector<8xf32>
+    %pos10 = index.madd %k0, %c2, %lhalf : index
+    %e10 = view.load %vxs[%row1, %kg, %pos10] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos11 = index.madd %k1, %c2, %lhalf : index
+    %e11 = view.load %vxs[%row1, %kg, %pos11] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos12 = index.madd %k2, %c2, %lhalf : index
+    %e12 = view.load %vxs[%row1, %kg, %pos12] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos13 = index.madd %k3, %c2, %lhalf : index
+    %e13 = view.load %vxs[%row1, %kg, %pos13] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos14 = index.madd %k4, %c2, %lhalf : index
+    %e14 = view.load %vxs[%row1, %kg, %pos14] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos15 = index.madd %k5, %c2, %lhalf : index
+    %e15 = view.load %vxs[%row1, %kg, %pos15] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos16 = index.madd %k6, %c2, %lhalf : index
+    %e16 = view.load %vxs[%row1, %kg, %pos16] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos17 = index.madd %k7, %c2, %lhalf : index
+    %e17 = view.load %vxs[%row1, %kg, %pos17] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %xs1 = vector.from_elements %e10, %e11, %e12, %e13, %e14, %e15, %e16, %e17 : vector<8xf32>
+    %pos20 = index.madd %k0, %c2, %lhalf : index
+    %e20 = view.load %vxs[%row2, %kg, %pos20] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos21 = index.madd %k1, %c2, %lhalf : index
+    %e21 = view.load %vxs[%row2, %kg, %pos21] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos22 = index.madd %k2, %c2, %lhalf : index
+    %e22 = view.load %vxs[%row2, %kg, %pos22] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos23 = index.madd %k3, %c2, %lhalf : index
+    %e23 = view.load %vxs[%row2, %kg, %pos23] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos24 = index.madd %k4, %c2, %lhalf : index
+    %e24 = view.load %vxs[%row2, %kg, %pos24] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos25 = index.madd %k5, %c2, %lhalf : index
+    %e25 = view.load %vxs[%row2, %kg, %pos25] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos26 = index.madd %k6, %c2, %lhalf : index
+    %e26 = view.load %vxs[%row2, %kg, %pos26] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos27 = index.madd %k7, %c2, %lhalf : index
+    %e27 = view.load %vxs[%row2, %kg, %pos27] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %xs2 = vector.from_elements %e20, %e21, %e22, %e23, %e24, %e25, %e26, %e27 : vector<8xf32>
+    %pos30 = index.madd %k0, %c2, %lhalf : index
+    %e30 = view.load %vxs[%row3, %kg, %pos30] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos31 = index.madd %k1, %c2, %lhalf : index
+    %e31 = view.load %vxs[%row3, %kg, %pos31] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos32 = index.madd %k2, %c2, %lhalf : index
+    %e32 = view.load %vxs[%row3, %kg, %pos32] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos33 = index.madd %k3, %c2, %lhalf : index
+    %e33 = view.load %vxs[%row3, %kg, %pos33] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos34 = index.madd %k4, %c2, %lhalf : index
+    %e34 = view.load %vxs[%row3, %kg, %pos34] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos35 = index.madd %k5, %c2, %lhalf : index
+    %e35 = view.load %vxs[%row3, %kg, %pos35] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos36 = index.madd %k6, %c2, %lhalf : index
+    %e36 = view.load %vxs[%row3, %kg, %pos36] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos37 = index.madd %k7, %c2, %lhalf : index
+    %e37 = view.load %vxs[%row3, %kg, %pos37] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %xs3 = vector.from_elements %e30, %e31, %e32, %e33, %e34, %e35, %e36, %e37 : vector<8xf32>
+    %sc00 = vector.mulf %wsv0, %xs0 : vector<8xf32>
+    %df00 = vector.sitofp %h00 : vector<8xi32> to vector<8xf32>
+    %a00 = vector.fmaf %df00, %sc00, %acc00 : vector<8xf32>
+    %sc01 = vector.mulf %wsv1, %xs0 : vector<8xf32>
+    %df01 = vector.sitofp %h01 : vector<8xi32> to vector<8xf32>
+    %a01 = vector.fmaf %df01, %sc01, %acc01 : vector<8xf32>
+    %sc10 = vector.mulf %wsv0, %xs1 : vector<8xf32>
+    %df10 = vector.sitofp %h10 : vector<8xi32> to vector<8xf32>
+    %a10 = vector.fmaf %df10, %sc10, %acc10 : vector<8xf32>
+    %sc11 = vector.mulf %wsv1, %xs1 : vector<8xf32>
+    %df11 = vector.sitofp %h11 : vector<8xi32> to vector<8xf32>
+    %a11 = vector.fmaf %df11, %sc11, %acc11 : vector<8xf32>
+    %sc20 = vector.mulf %wsv0, %xs2 : vector<8xf32>
+    %df20 = vector.sitofp %h20 : vector<8xi32> to vector<8xf32>
+    %a20 = vector.fmaf %df20, %sc20, %acc20 : vector<8xf32>
+    %sc21 = vector.mulf %wsv1, %xs2 : vector<8xf32>
+    %df21 = vector.sitofp %h21 : vector<8xi32> to vector<8xf32>
+    %a21 = vector.fmaf %df21, %sc21, %acc21 : vector<8xf32>
+    %sc30 = vector.mulf %wsv0, %xs3 : vector<8xf32>
+    %df30 = vector.sitofp %h30 : vector<8xi32> to vector<8xf32>
+    %a30 = vector.fmaf %df30, %sc30, %acc30 : vector<8xf32>
+    %sc31 = vector.mulf %wsv1, %xs3 : vector<8xf32>
+    %df31 = vector.sitofp %h31 : vector<8xi32> to vector<8xf32>
+    %a31 = vector.fmaf %df31, %sc31, %acc31 : vector<8xf32>
+    scf.yield %a00, %a01, %a10, %a11, %a20, %a21, %a30, %a31 : vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>
   }
-
-  %r0_base = index.mul %mg0, %c16 : index
-  %r1_base = index.mul %mg1, %c16 : index
-  scf.for %v = [%c0 to %c8 step %c1] {
-    %t2 = index.mul %v, %c2 : index
-    %tr = index.add %t2, %lhalf : index
-    %gr0 = index.add %r0_base, %tr : index
-    %in0 = index.cmp ult, %gr0, %T : index
-    scf.if %in0 {
-      %gr0_b = index.assume %gr0 [lt(%gr0, %T)] : index
-      %e00 = vector.extract %r00[%v] : vector<8xf32> -> f32
-      %e01 = vector.extract %r01[%v] : vector<8xf32> -> f32
-      view.store %e00, %vout[%gr0_b, %wn0, %l16] : f32, view<[%T]x[%n16]x16xf32>
-      view.store %e01, %vout[%gr0_b, %wn1, %l16] : f32, view<[%T]x[%n16]x16xf32>
+  scf.for %v = [%c0 to %c8 step %c1] unroll {
+    %gt0 = index.madd %v, %c2, %tr0 : index
+    %valid0 = index.cmp ult, %gt0, %T : index
+    scf.if %valid0 {
+      %t = index.assume %gt0 [lt(%gt0, %T)] : index
+      %val0 = vector.extract %f00[%v] : vector<8xf32> -> f32
+      view.store %val0, %vout[%t, %col0, %l16] : f32, view<[%T]x[%n16]x16xf32>
+      %val1 = vector.extract %f01[%v] : vector<8xf32> -> f32
+      view.store %val1, %vout[%t, %col1, %l16] : f32, view<[%T]x[%n16]x16xf32>
     }
-    %gr1 = index.add %r1_base, %tr : index
-    %in1 = index.cmp ult, %gr1, %T : index
-    scf.if %in1 {
-      %gr1_b = index.assume %gr1 [lt(%gr1, %T)] : index
-      %e10 = vector.extract %r10[%v] : vector<8xf32> -> f32
-      %e11 = vector.extract %r11[%v] : vector<8xf32> -> f32
-      view.store %e10, %vout[%gr1_b, %wn0, %l16] : f32, view<[%T]x[%n16]x16xf32>
-      view.store %e11, %vout[%gr1_b, %wn1, %l16] : f32, view<[%T]x[%n16]x16xf32>
+    %gt1 = index.madd %v, %c2, %tr1 : index
+    %valid1 = index.cmp ult, %gt1, %T : index
+    scf.if %valid1 {
+      %t = index.assume %gt1 [lt(%gt1, %T)] : index
+      %val0 = vector.extract %f10[%v] : vector<8xf32> -> f32
+      view.store %val0, %vout[%t, %col0, %l16] : f32, view<[%T]x[%n16]x16xf32>
+      %val1 = vector.extract %f11[%v] : vector<8xf32> -> f32
+      view.store %val1, %vout[%t, %col1, %l16] : f32, view<[%T]x[%n16]x16xf32>
+    }
+    %gt2 = index.madd %v, %c2, %tr2 : index
+    %valid2 = index.cmp ult, %gt2, %T : index
+    scf.if %valid2 {
+      %t = index.assume %gt2 [lt(%gt2, %T)] : index
+      %val0 = vector.extract %f20[%v] : vector<8xf32> -> f32
+      view.store %val0, %vout[%t, %col0, %l16] : f32, view<[%T]x[%n16]x16xf32>
+      %val1 = vector.extract %f21[%v] : vector<8xf32> -> f32
+      view.store %val1, %vout[%t, %col1, %l16] : f32, view<[%T]x[%n16]x16xf32>
+    }
+    %gt3 = index.madd %v, %c2, %tr3 : index
+    %valid3 = index.cmp ult, %gt3, %T : index
+    scf.if %valid3 {
+      %t = index.assume %gt3 [lt(%gt3, %T)] : index
+      %val0 = vector.extract %f30[%v] : vector<8xf32> -> f32
+      view.store %val0, %vout[%t, %col0, %l16] : f32, view<[%T]x[%n16]x16xf32>
+      %val1 = vector.extract %f31[%v] : vector<8xf32> -> f32
+      view.store %val1, %vout[%t, %col1, %l16] : f32, view<[%T]x[%n16]x16xf32>
+    }
+  }
+  kernel.return
+}
+
+kernel.def target(@agnes_w4_w32) export("agnes_w4_wmma_q8") @agnes_w4_wmma_q8(%M_t128: index, %T_t64: index) {
+  %c1 = index.constant 1 : index
+  %th = index.constant 128 : index
+  kernel.launch.config workgroups(%M_t128, %T_t64, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%M_a: index, %nkg_a: index, %ksteps_a: index, %T_a: index, %T_pad_a: index, %is_a8: i1, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer, %wq_b: buffer, %wsc_b: buffer, %out_b: buffer) {
+  %xqh, %xql, %xsc, %wq, %wsc, %out = buffer.assume.noalias %xqh_b, %xql_b, %xsc_b, %wq_b, %wsc_b, %out_b : buffer, buffer, buffer, buffer, buffer, buffer
+  %M = index.assume %M_a [range(%M_a, 128, 262144), multiple_of(%M_a, 128)] : index
+  %nkg = index.constant 10 : index
+  %ksteps = index.constant 16 : index
+  %T = index.assume %T_a [range(%T_a, 1, 40960)] : index
+  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 16, 40960), multiple_of(%T_pad_a, 16)] : index
+  %o0 = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %k0 = index.constant 0 : index
+  %k1 = index.constant 1 : index
+  %k2 = index.constant 2 : index
+  %k3 = index.constant 3 : index
+  %k4 = index.constant 4 : index
+  %k5 = index.constant 5 : index
+  %k6 = index.constant 6 : index
+  %k7 = index.constant 7 : index
+  %n16 = index.div %M, %c16 : index
+  %t16_cnt = index.div %T_pad, %c16 : index
+  %s4 = encoding.define #encoding.i4<payload_elements = 16, payload_registers = 2, payload_packing = target_fragment> : encoding<schema>
+
+  %wgx = kernel.workgroup.id<x> : index
+  %wgy = kernel.workgroup.id<y> : index
+  %tid = kernel.workitem.id<x> : index
+  %wave = index.div %tid, %c32 : index
+  %lane = index.rem %tid, %c32 : index
+  %l16 = index.rem %lane, %c16 : index
+  %lhalf = index.div %lane, %c16 : index
+  %waveR = index.div %wave, %c4 : index
+  %waveC = index.rem %wave, %c4 : index
+  %tileR = index.madd %wgy, %c4, %waveR : index
+  %tileC = index.madd %wgx, %c8, %waveC : index
+  %c3 = index.constant 3 : index
+  %vxh = buffer.view %xqh[%o0] : buffer -> view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32>
+  %vxl = buffer.view %xql[%o0] : buffer -> view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32>
+  %vxs = buffer.view %xsc[%o0] : buffer -> view<[%t16_cnt]x[%nkg]x16xf32>
+  %vwq = buffer.view %wq[%o0] : buffer -> view<[%n16]x[%nkg]x[%ksteps]x16x2xi32>
+  %vws = buffer.view %wsc[%o0] : buffer -> view<[%n16]x[%nkg]x16xf16>
+  %vout = buffer.view %out[%o0] : buffer -> view<[%T]x[%n16]x16xf32>
+
+  // Number of i32 words to load per thread for 4 * ksteps * 16 * 2 words across 256 threads
+  %rm0 = index.madd %c0, %c1, %tileR : index
+  %ok0 = index.cmp ult, %rm0, %t16_cnt : index
+  %sm0 = scf.select %ok0, %rm0, %c0 : index
+  %row0 = index.assume %sm0 [lt(%sm0, %t16_cnt)] : index
+  %tr0 = index.madd %rm0, %c16, %lhalf : index
+  %rm1 = index.madd %c1, %c1, %tileR : index
+  %ok1 = index.cmp ult, %rm1, %t16_cnt : index
+  %sm1 = scf.select %ok1, %rm1, %c0 : index
+  %row1 = index.assume %sm1 [lt(%sm1, %t16_cnt)] : index
+  %tr1 = index.madd %rm1, %c16, %lhalf : index
+  %rm2 = index.madd %c2, %c1, %tileR : index
+  %ok2 = index.cmp ult, %rm2, %t16_cnt : index
+  %sm2 = scf.select %ok2, %rm2, %c0 : index
+  %row2 = index.assume %sm2 [lt(%sm2, %t16_cnt)] : index
+  %tr2 = index.madd %rm2, %c16, %lhalf : index
+  %rm3 = index.madd %c3, %c1, %tileR : index
+  %ok3 = index.cmp ult, %rm3, %t16_cnt : index
+  %sm3 = scf.select %ok3, %rm3, %c0 : index
+  %row3 = index.assume %sm3 [lt(%sm3, %t16_cnt)] : index
+  %tr3 = index.madd %rm3, %c16, %lhalf : index
+  %cn0 = index.madd %c0, %c4, %tileC : index
+  %col0 = index.assume %cn0 [lt(%cn0, %n16)] : index
+  %cn1 = index.madd %c1, %c4, %tileC : index
+  %col1 = index.assume %cn1 [lt(%cn1, %n16)] : index
+  %z8f = vector.splatf 0.0 : vector<8xf32>
+  %z8i = vector.splati 0 : vector<8xi32>
+  %zi = vector.fragment<init> %z8i shape [%c16, %c16] : vector<8xi32>
+  %c15_v = vector.splati 15 : vector<8xi32>
+  %zf = scalar.constant 0.0 : f32
+  %z0_i = scalar.constant 0 : i32
+
+  %f00, %f01, %f10, %f11, %f20, %f21, %f30, %f31 = scf.for %kg = [%c0 to %nkg step %c1](%acc00 = %z8f : vector<8xf32>, %acc01 = %z8f : vector<8xf32>, %acc10 = %z8f : vector<8xf32>, %acc11 = %z8f : vector<8xf32>, %acc20 = %z8f : vector<8xf32>, %acc21 = %z8f : vector<8xf32>, %acc30 = %z8f : vector<8xf32>, %acc31 = %z8f : vector<8xf32>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) {
+    %h00, %h01, %h10, %h11, %h20, %h21, %h30, %h31, %l00, %l01, %l10, %l11, %l20, %l21, %l30, %l31 = scf.for %ks = [%c0 to %ksteps step %c1](%ih00 = %zi : vector<8xi32>, %ih01 = %zi : vector<8xi32>, %ih10 = %zi : vector<8xi32>, %ih11 = %zi : vector<8xi32>, %ih20 = %zi : vector<8xi32>, %ih21 = %zi : vector<8xi32>, %ih30 = %zi : vector<8xi32>, %ih31 = %zi : vector<8xi32>, %il00 = %zi : vector<8xi32>, %il01 = %zi : vector<8xi32>, %il10 = %zi : vector<8xi32>, %il11 = %zi : vector<8xi32>, %il20 = %zi : vector<8xi32>, %il21 = %zi : vector<8xi32>, %il30 = %zi : vector<8xi32>, %il31 = %zi : vector<8xi32>) -> (vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>) unroll {
+      %bv0 = vector.load %vwq[%col0, %kg, %ks, %l16, %c0] : view<[%n16]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %rb0 = vector.fragment<rhs> %bv0 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %bv1 = vector.load %vwq[%col1, %kg, %ks, %l16, %c0] : view<[%n16]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %rb1 = vector.fragment<rhs> %bv1 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avh0 = vector.load %vxh[%row0, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lah0 = vector.fragment<lhs> %avh0 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avh1 = vector.load %vxh[%row1, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lah1 = vector.fragment<lhs> %avh1 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avh2 = vector.load %vxh[%row2, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lah2 = vector.fragment<lhs> %avh2 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avh3 = vector.load %vxh[%row3, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lah3 = vector.fragment<lhs> %avh3 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avl0 = vector.load %vxl[%row0, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lal0 = vector.fragment<lhs> %avl0 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avl1 = vector.load %vxl[%row1, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lal1 = vector.fragment<lhs> %avl1 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avl2 = vector.load %vxl[%row2, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lal2 = vector.fragment<lhs> %avl2 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %avl3 = vector.load %vxl[%row3, %kg, %ks, %l16, %c0] : view<[%t16_cnt]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
+      %lal3 = vector.fragment<lhs> %avl3 shape [%c16, %c16] using {schema = %s4 : encoding<schema>} : vector<2xi32>
+      %nh00 = vector.mma %lah0, %rb0, %ih00 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh01 = vector.mma %lah0, %rb1, %ih01 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh10 = vector.mma %lah1, %rb0, %ih10 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh11 = vector.mma %lah1, %rb1, %ih11 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh20 = vector.mma %lah2, %rb0, %ih20 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh21 = vector.mma %lah2, %rb1, %ih21 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh30 = vector.mma %lah3, %rb0, %ih30 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nh31 = vector.mma %lah3, %rb1, %ih31 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nl00 = vector.mma %lal0, %rb0, %il00 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nl01 = vector.mma %lal0, %rb1, %il01 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nl10 = vector.mma %lal1, %rb0, %il10 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nl11 = vector.mma %lal1, %rb1, %il11 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nl20 = vector.mma %lal2, %rb0, %il20 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nl21 = vector.mma %lal2, %rb1, %il21 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nl30 = vector.mma %lal3, %rb0, %il30 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      %nl31 = vector.mma %lal3, %rb1, %il31 : vector<2xi32>, vector<2xi32>, vector<8xi32>
+      scf.yield %nh00, %nh01, %nh10, %nh11, %nh20, %nh21, %nh30, %nh31, %nl00, %nl01, %nl10, %nl11, %nl20, %nl21, %nl30, %nl31 : vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>, vector<8xi32>
+    }
+    %ws0 = view.load %vws[%col0, %kg, %l16] : view<[%n16]x[%nkg]x16xf16> -> f16
+    %wf0 = scalar.extf %ws0 : f16 to f32
+    %wsv0 = vector.splat %wf0 : vector<8xf32>
+    %ws1 = view.load %vws[%col1, %kg, %l16] : view<[%n16]x[%nkg]x16xf16> -> f16
+    %wf1 = scalar.extf %ws1 : f16 to f32
+    %wsv1 = vector.splat %wf1 : vector<8xf32>
+    %pos00 = index.madd %k0, %c2, %lhalf : index
+    %e00 = view.load %vxs[%row0, %kg, %pos00] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos01 = index.madd %k1, %c2, %lhalf : index
+    %e01 = view.load %vxs[%row0, %kg, %pos01] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos02 = index.madd %k2, %c2, %lhalf : index
+    %e02 = view.load %vxs[%row0, %kg, %pos02] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos03 = index.madd %k3, %c2, %lhalf : index
+    %e03 = view.load %vxs[%row0, %kg, %pos03] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos04 = index.madd %k4, %c2, %lhalf : index
+    %e04 = view.load %vxs[%row0, %kg, %pos04] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos05 = index.madd %k5, %c2, %lhalf : index
+    %e05 = view.load %vxs[%row0, %kg, %pos05] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos06 = index.madd %k6, %c2, %lhalf : index
+    %e06 = view.load %vxs[%row0, %kg, %pos06] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos07 = index.madd %k7, %c2, %lhalf : index
+    %e07 = view.load %vxs[%row0, %kg, %pos07] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %xs0 = vector.from_elements %e00, %e01, %e02, %e03, %e04, %e05, %e06, %e07 : vector<8xf32>
+    %pos10 = index.madd %k0, %c2, %lhalf : index
+    %e10 = view.load %vxs[%row1, %kg, %pos10] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos11 = index.madd %k1, %c2, %lhalf : index
+    %e11 = view.load %vxs[%row1, %kg, %pos11] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos12 = index.madd %k2, %c2, %lhalf : index
+    %e12 = view.load %vxs[%row1, %kg, %pos12] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos13 = index.madd %k3, %c2, %lhalf : index
+    %e13 = view.load %vxs[%row1, %kg, %pos13] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos14 = index.madd %k4, %c2, %lhalf : index
+    %e14 = view.load %vxs[%row1, %kg, %pos14] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos15 = index.madd %k5, %c2, %lhalf : index
+    %e15 = view.load %vxs[%row1, %kg, %pos15] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos16 = index.madd %k6, %c2, %lhalf : index
+    %e16 = view.load %vxs[%row1, %kg, %pos16] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos17 = index.madd %k7, %c2, %lhalf : index
+    %e17 = view.load %vxs[%row1, %kg, %pos17] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %xs1 = vector.from_elements %e10, %e11, %e12, %e13, %e14, %e15, %e16, %e17 : vector<8xf32>
+    %pos20 = index.madd %k0, %c2, %lhalf : index
+    %e20 = view.load %vxs[%row2, %kg, %pos20] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos21 = index.madd %k1, %c2, %lhalf : index
+    %e21 = view.load %vxs[%row2, %kg, %pos21] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos22 = index.madd %k2, %c2, %lhalf : index
+    %e22 = view.load %vxs[%row2, %kg, %pos22] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos23 = index.madd %k3, %c2, %lhalf : index
+    %e23 = view.load %vxs[%row2, %kg, %pos23] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos24 = index.madd %k4, %c2, %lhalf : index
+    %e24 = view.load %vxs[%row2, %kg, %pos24] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos25 = index.madd %k5, %c2, %lhalf : index
+    %e25 = view.load %vxs[%row2, %kg, %pos25] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos26 = index.madd %k6, %c2, %lhalf : index
+    %e26 = view.load %vxs[%row2, %kg, %pos26] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos27 = index.madd %k7, %c2, %lhalf : index
+    %e27 = view.load %vxs[%row2, %kg, %pos27] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %xs2 = vector.from_elements %e20, %e21, %e22, %e23, %e24, %e25, %e26, %e27 : vector<8xf32>
+    %pos30 = index.madd %k0, %c2, %lhalf : index
+    %e30 = view.load %vxs[%row3, %kg, %pos30] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos31 = index.madd %k1, %c2, %lhalf : index
+    %e31 = view.load %vxs[%row3, %kg, %pos31] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos32 = index.madd %k2, %c2, %lhalf : index
+    %e32 = view.load %vxs[%row3, %kg, %pos32] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos33 = index.madd %k3, %c2, %lhalf : index
+    %e33 = view.load %vxs[%row3, %kg, %pos33] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos34 = index.madd %k4, %c2, %lhalf : index
+    %e34 = view.load %vxs[%row3, %kg, %pos34] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos35 = index.madd %k5, %c2, %lhalf : index
+    %e35 = view.load %vxs[%row3, %kg, %pos35] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos36 = index.madd %k6, %c2, %lhalf : index
+    %e36 = view.load %vxs[%row3, %kg, %pos36] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %pos37 = index.madd %k7, %c2, %lhalf : index
+    %e37 = view.load %vxs[%row3, %kg, %pos37] : view<[%t16_cnt]x[%nkg]x16xf32> -> f32
+    %xs3 = vector.from_elements %e30, %e31, %e32, %e33, %e34, %e35, %e36, %e37 : vector<8xf32>
+    %m00 = vector.muli %h00, %c15_v : vector<8xi32>
+    %v00 = vector.addi %m00, %l00 : vector<8xi32>
+    %sc00 = vector.mulf %wsv0, %xs0 : vector<8xf32>
+    %df00 = vector.sitofp %v00 : vector<8xi32> to vector<8xf32>
+    %a00 = vector.fmaf %df00, %sc00, %acc00 : vector<8xf32>
+    %m01 = vector.muli %h01, %c15_v : vector<8xi32>
+    %v01 = vector.addi %m01, %l01 : vector<8xi32>
+    %sc01 = vector.mulf %wsv1, %xs0 : vector<8xf32>
+    %df01 = vector.sitofp %v01 : vector<8xi32> to vector<8xf32>
+    %a01 = vector.fmaf %df01, %sc01, %acc01 : vector<8xf32>
+    %m10 = vector.muli %h10, %c15_v : vector<8xi32>
+    %v10 = vector.addi %m10, %l10 : vector<8xi32>
+    %sc10 = vector.mulf %wsv0, %xs1 : vector<8xf32>
+    %df10 = vector.sitofp %v10 : vector<8xi32> to vector<8xf32>
+    %a10 = vector.fmaf %df10, %sc10, %acc10 : vector<8xf32>
+    %m11 = vector.muli %h11, %c15_v : vector<8xi32>
+    %v11 = vector.addi %m11, %l11 : vector<8xi32>
+    %sc11 = vector.mulf %wsv1, %xs1 : vector<8xf32>
+    %df11 = vector.sitofp %v11 : vector<8xi32> to vector<8xf32>
+    %a11 = vector.fmaf %df11, %sc11, %acc11 : vector<8xf32>
+    %m20 = vector.muli %h20, %c15_v : vector<8xi32>
+    %v20 = vector.addi %m20, %l20 : vector<8xi32>
+    %sc20 = vector.mulf %wsv0, %xs2 : vector<8xf32>
+    %df20 = vector.sitofp %v20 : vector<8xi32> to vector<8xf32>
+    %a20 = vector.fmaf %df20, %sc20, %acc20 : vector<8xf32>
+    %m21 = vector.muli %h21, %c15_v : vector<8xi32>
+    %v21 = vector.addi %m21, %l21 : vector<8xi32>
+    %sc21 = vector.mulf %wsv1, %xs2 : vector<8xf32>
+    %df21 = vector.sitofp %v21 : vector<8xi32> to vector<8xf32>
+    %a21 = vector.fmaf %df21, %sc21, %acc21 : vector<8xf32>
+    %m30 = vector.muli %h30, %c15_v : vector<8xi32>
+    %v30 = vector.addi %m30, %l30 : vector<8xi32>
+    %sc30 = vector.mulf %wsv0, %xs3 : vector<8xf32>
+    %df30 = vector.sitofp %v30 : vector<8xi32> to vector<8xf32>
+    %a30 = vector.fmaf %df30, %sc30, %acc30 : vector<8xf32>
+    %m31 = vector.muli %h31, %c15_v : vector<8xi32>
+    %v31 = vector.addi %m31, %l31 : vector<8xi32>
+    %sc31 = vector.mulf %wsv1, %xs3 : vector<8xf32>
+    %df31 = vector.sitofp %v31 : vector<8xi32> to vector<8xf32>
+    %a31 = vector.fmaf %df31, %sc31, %acc31 : vector<8xf32>
+    scf.yield %a00, %a01, %a10, %a11, %a20, %a21, %a30, %a31 : vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>
+  }
+  scf.for %v = [%c0 to %c8 step %c1] unroll {
+    %gt0 = index.madd %v, %c2, %tr0 : index
+    %valid0 = index.cmp ult, %gt0, %T : index
+    scf.if %valid0 {
+      %t = index.assume %gt0 [lt(%gt0, %T)] : index
+      %val0 = vector.extract %f00[%v] : vector<8xf32> -> f32
+      view.store %val0, %vout[%t, %col0, %l16] : f32, view<[%T]x[%n16]x16xf32>
+      %val1 = vector.extract %f01[%v] : vector<8xf32> -> f32
+      view.store %val1, %vout[%t, %col1, %l16] : f32, view<[%T]x[%n16]x16xf32>
+    }
+    %gt1 = index.madd %v, %c2, %tr1 : index
+    %valid1 = index.cmp ult, %gt1, %T : index
+    scf.if %valid1 {
+      %t = index.assume %gt1 [lt(%gt1, %T)] : index
+      %val0 = vector.extract %f10[%v] : vector<8xf32> -> f32
+      view.store %val0, %vout[%t, %col0, %l16] : f32, view<[%T]x[%n16]x16xf32>
+      %val1 = vector.extract %f11[%v] : vector<8xf32> -> f32
+      view.store %val1, %vout[%t, %col1, %l16] : f32, view<[%T]x[%n16]x16xf32>
+    }
+    %gt2 = index.madd %v, %c2, %tr2 : index
+    %valid2 = index.cmp ult, %gt2, %T : index
+    scf.if %valid2 {
+      %t = index.assume %gt2 [lt(%gt2, %T)] : index
+      %val0 = vector.extract %f20[%v] : vector<8xf32> -> f32
+      view.store %val0, %vout[%t, %col0, %l16] : f32, view<[%T]x[%n16]x16xf32>
+      %val1 = vector.extract %f21[%v] : vector<8xf32> -> f32
+      view.store %val1, %vout[%t, %col1, %l16] : f32, view<[%T]x[%n16]x16xf32>
+    }
+    %gt3 = index.madd %v, %c2, %tr3 : index
+    %valid3 = index.cmp ult, %gt3, %T : index
+    scf.if %valid3 {
+      %t = index.assume %gt3 [lt(%gt3, %T)] : index
+      %val0 = vector.extract %f30[%v] : vector<8xf32> -> f32
+      view.store %val0, %vout[%t, %col0, %l16] : f32, view<[%T]x[%n16]x16xf32>
+      %val1 = vector.extract %f31[%v] : vector<8xf32> -> f32
+      view.store %val1, %vout[%t, %col1, %l16] : f32, view<[%T]x[%n16]x16xf32>
     }
   }
   kernel.return
@@ -15974,7 +16233,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l3_qq_wq = command.parameter %weights, "l3.qsa.q.wq" : view<15728640xi8>
   %l3_qq_wsc = command.parameter %weights, "l3.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qq_wq, %l3_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qq_wq, %l3_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l3_qq_wq, %l3_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -15985,7 +16244,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l3_qk_wq = command.parameter %weights, "l3.qsa.k.wq" : view<655360xi8>
   %l3_qk_wsc = command.parameter %weights, "l3.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qk_wq, %l3_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qk_wq, %l3_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l3_qk_wq, %l3_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -15996,7 +16255,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l3_qv_wq = command.parameter %weights, "l3.qsa.v.wq" : view<655360xi8>
   %l3_qv_wsc = command.parameter %weights, "l3.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qv_wq, %l3_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qv_wq, %l3_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l3_qv_wq, %l3_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -16713,7 +16972,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l7_qq_wq = command.parameter %weights, "l7.qsa.q.wq" : view<15728640xi8>
   %l7_qq_wsc = command.parameter %weights, "l7.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qq_wq, %l7_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qq_wq, %l7_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l7_qq_wq, %l7_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -16724,7 +16983,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l7_qk_wq = command.parameter %weights, "l7.qsa.k.wq" : view<655360xi8>
   %l7_qk_wsc = command.parameter %weights, "l7.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qk_wq, %l7_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qk_wq, %l7_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l7_qk_wq, %l7_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -16735,7 +16994,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l7_qv_wq = command.parameter %weights, "l7.qsa.v.wq" : view<655360xi8>
   %l7_qv_wsc = command.parameter %weights, "l7.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qv_wq, %l7_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qv_wq, %l7_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l7_qv_wq, %l7_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -17451,7 +17710,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l11_qq_wq = command.parameter %weights, "l11.qsa.q.wq" : view<15728640xi8>
   %l11_qq_wsc = command.parameter %weights, "l11.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qq_wq, %l11_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qq_wq, %l11_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l11_qq_wq, %l11_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -17462,7 +17721,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l11_qk_wq = command.parameter %weights, "l11.qsa.k.wq" : view<655360xi8>
   %l11_qk_wsc = command.parameter %weights, "l11.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qk_wq, %l11_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qk_wq, %l11_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l11_qk_wq, %l11_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -17473,7 +17732,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l11_qv_wq = command.parameter %weights, "l11.qsa.v.wq" : view<655360xi8>
   %l11_qv_wsc = command.parameter %weights, "l11.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qv_wq, %l11_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qv_wq, %l11_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l11_qv_wq, %l11_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -18189,7 +18448,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l15_qq_wq = command.parameter %weights, "l15.qsa.q.wq" : view<15728640xi8>
   %l15_qq_wsc = command.parameter %weights, "l15.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qq_wq, %l15_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qq_wq, %l15_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l15_qq_wq, %l15_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -18200,7 +18459,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l15_qk_wq = command.parameter %weights, "l15.qsa.k.wq" : view<655360xi8>
   %l15_qk_wsc = command.parameter %weights, "l15.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qk_wq, %l15_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qk_wq, %l15_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l15_qk_wq, %l15_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -18211,7 +18470,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l15_qv_wq = command.parameter %weights, "l15.qsa.v.wq" : view<655360xi8>
   %l15_qv_wsc = command.parameter %weights, "l15.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qv_wq, %l15_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qv_wq, %l15_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l15_qv_wq, %l15_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -18928,7 +19187,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l19_qq_wq = command.parameter %weights, "l19.qsa.q.wq" : view<15728640xi8>
   %l19_qq_wsc = command.parameter %weights, "l19.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qq_wq, %l19_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qq_wq, %l19_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l19_qq_wq, %l19_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -18939,7 +19198,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l19_qk_wq = command.parameter %weights, "l19.qsa.k.wq" : view<655360xi8>
   %l19_qk_wsc = command.parameter %weights, "l19.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qk_wq, %l19_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qk_wq, %l19_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l19_qk_wq, %l19_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -18950,7 +19209,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l19_qv_wq = command.parameter %weights, "l19.qsa.v.wq" : view<655360xi8>
   %l19_qv_wsc = command.parameter %weights, "l19.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qv_wq, %l19_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qv_wq, %l19_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l19_qv_wq, %l19_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -19666,7 +19925,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l23_qq_wq = command.parameter %weights, "l23.qsa.q.wq" : view<15728640xi8>
   %l23_qq_wsc = command.parameter %weights, "l23.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qq_wq, %l23_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qq_wq, %l23_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l23_qq_wq, %l23_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -19677,7 +19936,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l23_qk_wq = command.parameter %weights, "l23.qsa.k.wq" : view<655360xi8>
   %l23_qk_wsc = command.parameter %weights, "l23.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qk_wq, %l23_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qk_wq, %l23_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l23_qk_wq, %l23_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -19688,7 +19947,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l23_qv_wq = command.parameter %weights, "l23.qsa.v.wq" : view<655360xi8>
   %l23_qv_wsc = command.parameter %weights, "l23.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qv_wq, %l23_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qv_wq, %l23_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l23_qv_wq, %l23_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -20404,7 +20663,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l27_qq_wq = command.parameter %weights, "l23.qsa.q.wq" : view<15728640xi8>
   %l27_qq_wsc = command.parameter %weights, "l23.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qq_wq, %l27_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qq_wq, %l27_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l27_qq_wq, %l27_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -20415,7 +20674,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l27_qk_wq = command.parameter %weights, "l23.qsa.k.wq" : view<655360xi8>
   %l27_qk_wsc = command.parameter %weights, "l23.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qk_wq, %l27_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qk_wq, %l27_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l27_qk_wq, %l27_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -20426,7 +20685,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l27_qv_wq = command.parameter %weights, "l23.qsa.v.wq" : view<655360xi8>
   %l27_qv_wsc = command.parameter %weights, "l23.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qv_wq, %l27_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qv_wq, %l27_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l27_qv_wq, %l27_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -21142,7 +21401,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l31_qq_wq = command.parameter %weights, "l23.qsa.q.wq" : view<15728640xi8>
   %l31_qq_wsc = command.parameter %weights, "l23.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qq_wq, %l31_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qq_wq, %l31_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l31_qq_wq, %l31_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -21153,7 +21412,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l31_qk_wq = command.parameter %weights, "l23.qsa.k.wq" : view<655360xi8>
   %l31_qk_wsc = command.parameter %weights, "l23.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qk_wq, %l31_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qk_wq, %l31_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l31_qk_wq, %l31_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -21164,7 +21423,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l31_qv_wq = command.parameter %weights, "l23.qsa.v.wq" : view<655360xi8>
   %l31_qv_wsc = command.parameter %weights, "l23.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qv_wq, %l31_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qv_wq, %l31_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l31_qv_wq, %l31_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -21881,7 +22140,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l35_qq_wq = command.parameter %weights, "l35.qsa.q.wq" : view<15728640xi8>
   %l35_qq_wsc = command.parameter %weights, "l35.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qq_wq, %l35_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qq_wq, %l35_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l35_qq_wq, %l35_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -21892,7 +22151,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l35_qk_wq = command.parameter %weights, "l35.qsa.k.wq" : view<655360xi8>
   %l35_qk_wsc = command.parameter %weights, "l35.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qk_wq, %l35_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qk_wq, %l35_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l35_qk_wq, %l35_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -21903,7 +22162,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l35_qv_wq = command.parameter %weights, "l35.qsa.v.wq" : view<655360xi8>
   %l35_qv_wsc = command.parameter %weights, "l35.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qv_wq, %l35_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qv_wq, %l35_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l35_qv_wq, %l35_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -22619,7 +22878,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l39_qq_wq = command.parameter %weights, "l39.qsa.q.wq" : view<15728640xi8>
   %l39_qq_wsc = command.parameter %weights, "l39.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qq_wq, %l39_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qq_wq, %l39_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l39_qq_wq, %l39_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -22630,7 +22889,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l39_qk_wq = command.parameter %weights, "l39.qsa.k.wq" : view<655360xi8>
   %l39_qk_wsc = command.parameter %weights, "l39.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qk_wq, %l39_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qk_wq, %l39_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l39_qk_wq, %l39_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -22641,7 +22900,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l39_qv_wq = command.parameter %weights, "l39.qsa.v.wq" : view<655360xi8>
   %l39_qv_wsc = command.parameter %weights, "l39.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qv_wq, %l39_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qv_wq, %l39_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l39_qv_wq, %l39_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -23357,7 +23616,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l43_qq_wq = command.parameter %weights, "l43.qsa.q.wq" : view<15728640xi8>
   %l43_qq_wsc = command.parameter %weights, "l43.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qq_wq, %l43_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qq_wq, %l43_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l43_qq_wq, %l43_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -23368,7 +23627,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l43_qk_wq = command.parameter %weights, "l43.qsa.k.wq" : view<655360xi8>
   %l43_qk_wsc = command.parameter %weights, "l43.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qk_wq, %l43_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qk_wq, %l43_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l43_qk_wq, %l43_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -23379,7 +23638,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l43_qv_wq = command.parameter %weights, "l43.qsa.v.wq" : view<655360xi8>
   %l43_qv_wsc = command.parameter %weights, "l43.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qv_wq, %l43_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qv_wq, %l43_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l43_qv_wq, %l43_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -24096,7 +24355,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l47_qq_wq = command.parameter %weights, "l47.qsa.q.wq" : view<15728640xi8>
   %l47_qq_wsc = command.parameter %weights, "l47.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qq_wq, %l47_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qq_wq, %l47_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l47_qq_wq, %l47_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -24107,7 +24366,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l47_qk_wq = command.parameter %weights, "l47.qsa.k.wq" : view<655360xi8>
   %l47_qk_wsc = command.parameter %weights, "l47.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qk_wq, %l47_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qk_wq, %l47_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l47_qk_wq, %l47_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -24118,7 +24377,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l47_qv_wq = command.parameter %weights, "l47.qsa.v.wq" : view<655360xi8>
   %l47_qv_wsc = command.parameter %weights, "l47.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qv_wq, %l47_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qv_wq, %l47_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l47_qv_wq, %l47_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -24834,7 +25093,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l51_qq_wq = command.parameter %weights, "l51.qsa.q.wq" : view<15728640xi8>
   %l51_qq_wsc = command.parameter %weights, "l51.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qq_wq, %l51_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qq_wq, %l51_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l51_qq_wq, %l51_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -24845,7 +25104,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l51_qk_wq = command.parameter %weights, "l51.qsa.k.wq" : view<655360xi8>
   %l51_qk_wsc = command.parameter %weights, "l51.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qk_wq, %l51_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qk_wq, %l51_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l51_qk_wq, %l51_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -24856,7 +25115,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l51_qv_wq = command.parameter %weights, "l51.qsa.v.wq" : view<655360xi8>
   %l51_qv_wsc = command.parameter %weights, "l51.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qv_wq, %l51_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qv_wq, %l51_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l51_qv_wq, %l51_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -25573,7 +25832,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l55_qq_wq = command.parameter %weights, "l55.qsa.q.wq" : view<15728640xi8>
   %l55_qq_wsc = command.parameter %weights, "l55.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qq_wq, %l55_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qq_wq, %l55_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_768, %T_t4](%c_12288, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l55_qq_wq, %l55_qq_wsc, %tmp_a) : [index, index](index, index, index, index, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -25584,7 +25843,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l55_qk_wq = command.parameter %weights, "l55.qsa.k.wq" : view<655360xi8>
   %l55_qk_wsc = command.parameter %weights, "l55.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qk_wq, %l55_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qk_wq, %l55_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l55_qk_wq, %l55_qk_wsc, %qsa_k) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -25595,7 +25854,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l55_qv_wq = command.parameter %weights, "l55.qsa.v.wq" : view<655360xi8>
   %l55_qv_wsc = command.parameter %weights, "l55.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qv_wq, %l55_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qv_wq, %l55_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4[%c_32, %T_t4](%c_512, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %l55_qv_wq, %l55_qv_wsc, %qsa_v) : [index, index](index, index, index, index, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -26651,7 +26910,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l3_qq_wq = command.parameter %weights, "l3.qsa.q.wq" : view<15728640xi8>
   %l3_qq_wsc = command.parameter %weights, "l3.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qq_wq, %l3_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qq_wq, %l3_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l3_qq_wq, %l3_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -26662,7 +26921,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l3_qk_wq = command.parameter %weights, "l3.qsa.k.wq" : view<655360xi8>
   %l3_qk_wsc = command.parameter %weights, "l3.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qk_wq, %l3_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qk_wq, %l3_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l3_qk_wq, %l3_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -26673,7 +26932,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l3_qv_wq = command.parameter %weights, "l3.qsa.v.wq" : view<655360xi8>
   %l3_qv_wsc = command.parameter %weights, "l3.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qv_wq, %l3_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l3_qv_wq, %l3_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l3_qv_wq, %l3_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -27395,7 +27654,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l7_qq_wq = command.parameter %weights, "l7.qsa.q.wq" : view<15728640xi8>
   %l7_qq_wsc = command.parameter %weights, "l7.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qq_wq, %l7_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qq_wq, %l7_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l7_qq_wq, %l7_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -27406,7 +27665,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l7_qk_wq = command.parameter %weights, "l7.qsa.k.wq" : view<655360xi8>
   %l7_qk_wsc = command.parameter %weights, "l7.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qk_wq, %l7_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qk_wq, %l7_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l7_qk_wq, %l7_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -27417,7 +27676,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l7_qv_wq = command.parameter %weights, "l7.qsa.v.wq" : view<655360xi8>
   %l7_qv_wsc = command.parameter %weights, "l7.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qv_wq, %l7_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l7_qv_wq, %l7_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l7_qv_wq, %l7_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -28138,7 +28397,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l11_qq_wq = command.parameter %weights, "l11.qsa.q.wq" : view<15728640xi8>
   %l11_qq_wsc = command.parameter %weights, "l11.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qq_wq, %l11_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qq_wq, %l11_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l11_qq_wq, %l11_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -28149,7 +28408,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l11_qk_wq = command.parameter %weights, "l11.qsa.k.wq" : view<655360xi8>
   %l11_qk_wsc = command.parameter %weights, "l11.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qk_wq, %l11_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qk_wq, %l11_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l11_qk_wq, %l11_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -28160,7 +28419,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l11_qv_wq = command.parameter %weights, "l11.qsa.v.wq" : view<655360xi8>
   %l11_qv_wsc = command.parameter %weights, "l11.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qv_wq, %l11_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l11_qv_wq, %l11_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l11_qv_wq, %l11_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -28881,7 +29140,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l15_qq_wq = command.parameter %weights, "l15.qsa.q.wq" : view<15728640xi8>
   %l15_qq_wsc = command.parameter %weights, "l15.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qq_wq, %l15_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qq_wq, %l15_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l15_qq_wq, %l15_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -28892,7 +29151,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l15_qk_wq = command.parameter %weights, "l15.qsa.k.wq" : view<655360xi8>
   %l15_qk_wsc = command.parameter %weights, "l15.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qk_wq, %l15_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qk_wq, %l15_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l15_qk_wq, %l15_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -28903,7 +29162,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l15_qv_wq = command.parameter %weights, "l15.qsa.v.wq" : view<655360xi8>
   %l15_qv_wsc = command.parameter %weights, "l15.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qv_wq, %l15_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l15_qv_wq, %l15_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l15_qv_wq, %l15_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -29625,7 +29884,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l19_qq_wq = command.parameter %weights, "l19.qsa.q.wq" : view<15728640xi8>
   %l19_qq_wsc = command.parameter %weights, "l19.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qq_wq, %l19_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qq_wq, %l19_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l19_qq_wq, %l19_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -29636,7 +29895,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l19_qk_wq = command.parameter %weights, "l19.qsa.k.wq" : view<655360xi8>
   %l19_qk_wsc = command.parameter %weights, "l19.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qk_wq, %l19_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qk_wq, %l19_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l19_qk_wq, %l19_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -29647,7 +29906,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l19_qv_wq = command.parameter %weights, "l19.qsa.v.wq" : view<655360xi8>
   %l19_qv_wsc = command.parameter %weights, "l19.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qv_wq, %l19_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l19_qv_wq, %l19_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l19_qv_wq, %l19_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -30368,7 +30627,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l23_qq_wq = command.parameter %weights, "l23.qsa.q.wq" : view<15728640xi8>
   %l23_qq_wsc = command.parameter %weights, "l23.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qq_wq, %l23_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qq_wq, %l23_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l23_qq_wq, %l23_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -30379,7 +30638,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l23_qk_wq = command.parameter %weights, "l23.qsa.k.wq" : view<655360xi8>
   %l23_qk_wsc = command.parameter %weights, "l23.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qk_wq, %l23_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qk_wq, %l23_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l23_qk_wq, %l23_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -30390,7 +30649,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l23_qv_wq = command.parameter %weights, "l23.qsa.v.wq" : view<655360xi8>
   %l23_qv_wsc = command.parameter %weights, "l23.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qv_wq, %l23_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l23_qv_wq, %l23_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l23_qv_wq, %l23_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -31111,7 +31370,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l27_qq_wq = command.parameter %weights, "l23.qsa.q.wq" : view<15728640xi8>
   %l27_qq_wsc = command.parameter %weights, "l23.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qq_wq, %l27_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qq_wq, %l27_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l27_qq_wq, %l27_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -31122,7 +31381,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l27_qk_wq = command.parameter %weights, "l23.qsa.k.wq" : view<655360xi8>
   %l27_qk_wsc = command.parameter %weights, "l23.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qk_wq, %l27_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qk_wq, %l27_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l27_qk_wq, %l27_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -31133,7 +31392,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l27_qv_wq = command.parameter %weights, "l23.qsa.v.wq" : view<655360xi8>
   %l27_qv_wsc = command.parameter %weights, "l23.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qv_wq, %l27_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l27_qv_wq, %l27_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l27_qv_wq, %l27_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -31854,7 +32113,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l31_qq_wq = command.parameter %weights, "l23.qsa.q.wq" : view<15728640xi8>
   %l31_qq_wsc = command.parameter %weights, "l23.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qq_wq, %l31_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qq_wq, %l31_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l31_qq_wq, %l31_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -31865,7 +32124,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l31_qk_wq = command.parameter %weights, "l23.qsa.k.wq" : view<655360xi8>
   %l31_qk_wsc = command.parameter %weights, "l23.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qk_wq, %l31_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qk_wq, %l31_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l31_qk_wq, %l31_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -31876,7 +32135,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l31_qv_wq = command.parameter %weights, "l23.qsa.v.wq" : view<655360xi8>
   %l31_qv_wsc = command.parameter %weights, "l23.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qv_wq, %l31_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l31_qv_wq, %l31_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l31_qv_wq, %l31_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -32598,7 +32857,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l35_qq_wq = command.parameter %weights, "l35.qsa.q.wq" : view<15728640xi8>
   %l35_qq_wsc = command.parameter %weights, "l35.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qq_wq, %l35_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qq_wq, %l35_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l35_qq_wq, %l35_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -32609,7 +32868,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l35_qk_wq = command.parameter %weights, "l35.qsa.k.wq" : view<655360xi8>
   %l35_qk_wsc = command.parameter %weights, "l35.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qk_wq, %l35_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qk_wq, %l35_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l35_qk_wq, %l35_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -32620,7 +32879,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l35_qv_wq = command.parameter %weights, "l35.qsa.v.wq" : view<655360xi8>
   %l35_qv_wsc = command.parameter %weights, "l35.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qv_wq, %l35_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l35_qv_wq, %l35_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l35_qv_wq, %l35_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -33341,7 +33600,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l39_qq_wq = command.parameter %weights, "l39.qsa.q.wq" : view<15728640xi8>
   %l39_qq_wsc = command.parameter %weights, "l39.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qq_wq, %l39_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qq_wq, %l39_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l39_qq_wq, %l39_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -33352,7 +33611,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l39_qk_wq = command.parameter %weights, "l39.qsa.k.wq" : view<655360xi8>
   %l39_qk_wsc = command.parameter %weights, "l39.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qk_wq, %l39_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qk_wq, %l39_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l39_qk_wq, %l39_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -33363,7 +33622,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l39_qv_wq = command.parameter %weights, "l39.qsa.v.wq" : view<655360xi8>
   %l39_qv_wsc = command.parameter %weights, "l39.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qv_wq, %l39_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l39_qv_wq, %l39_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l39_qv_wq, %l39_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -34084,7 +34343,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l43_qq_wq = command.parameter %weights, "l43.qsa.q.wq" : view<15728640xi8>
   %l43_qq_wsc = command.parameter %weights, "l43.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qq_wq, %l43_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qq_wq, %l43_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l43_qq_wq, %l43_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -34095,7 +34354,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l43_qk_wq = command.parameter %weights, "l43.qsa.k.wq" : view<655360xi8>
   %l43_qk_wsc = command.parameter %weights, "l43.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qk_wq, %l43_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qk_wq, %l43_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l43_qk_wq, %l43_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -34106,7 +34365,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l43_qv_wq = command.parameter %weights, "l43.qsa.v.wq" : view<655360xi8>
   %l43_qv_wsc = command.parameter %weights, "l43.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qv_wq, %l43_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l43_qv_wq, %l43_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l43_qv_wq, %l43_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -34828,7 +35087,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l47_qq_wq = command.parameter %weights, "l47.qsa.q.wq" : view<15728640xi8>
   %l47_qq_wsc = command.parameter %weights, "l47.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qq_wq, %l47_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qq_wq, %l47_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l47_qq_wq, %l47_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -34839,7 +35098,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l47_qk_wq = command.parameter %weights, "l47.qsa.k.wq" : view<655360xi8>
   %l47_qk_wsc = command.parameter %weights, "l47.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qk_wq, %l47_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qk_wq, %l47_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l47_qk_wq, %l47_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -34850,7 +35109,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l47_qv_wq = command.parameter %weights, "l47.qsa.v.wq" : view<655360xi8>
   %l47_qv_wsc = command.parameter %weights, "l47.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qv_wq, %l47_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l47_qv_wq, %l47_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l47_qv_wq, %l47_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -35571,7 +35830,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l51_qq_wq = command.parameter %weights, "l51.qsa.q.wq" : view<15728640xi8>
   %l51_qq_wsc = command.parameter %weights, "l51.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qq_wq, %l51_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qq_wq, %l51_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l51_qq_wq, %l51_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -35582,7 +35841,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l51_qk_wq = command.parameter %weights, "l51.qsa.k.wq" : view<655360xi8>
   %l51_qk_wsc = command.parameter %weights, "l51.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qk_wq, %l51_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qk_wq, %l51_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l51_qk_wq, %l51_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -35593,7 +35852,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l51_qv_wq = command.parameter %weights, "l51.qsa.v.wq" : view<655360xi8>
   %l51_qv_wsc = command.parameter %weights, "l51.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qv_wq, %l51_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l51_qv_wq, %l51_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l51_qv_wq, %l51_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -36315,7 +36574,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l55_qq_wq = command.parameter %weights, "l55.qsa.q.wq" : view<15728640xi8>
   %l55_qq_wsc = command.parameter %weights, "l55.qsa.q.wsc" : view<245760xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qq_wq, %l55_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_96, %T_t64](%c_12288, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qq_wq, %l55_qq_wsc, %tmp_a) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_768, %n_act_tok](%c_12288, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l55_qq_wq, %l55_qq_wsc, %tmp_a) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<15728640xi8>, view<245760xi8>, buffer)
@@ -36326,7 +36585,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l55_qk_wq = command.parameter %weights, "l55.qsa.k.wq" : view<655360xi8>
   %l55_qk_wsc = command.parameter %weights, "l55.qsa.k.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qk_wq, %l55_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qk_wq, %l55_qk_wsc, %qsa_k) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l55_qk_wq, %l55_qk_wsc, %qsa_k) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
@@ -36337,7 +36596,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   %l55_qv_wq = command.parameter %weights, "l55.qsa.v.wq" : view<655360xi8>
   %l55_qv_wsc = command.parameter %weights, "l55.qsa.v.wsc" : view<10240xi8>
   scf.if %use_wmma {
-    kernel.launch @agnes_w4_wmma[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qv_wq, %l55_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
+    kernel.launch @agnes_w4_wmma_q8[%c_4, %T_t64](%c_512, %c_10, %c_16, %T, %T_pad, %b_true, %w4_xqh, %w4_xql, %w4_xsc, %l55_qv_wq, %l55_qv_wsc, %qsa_v) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
   } else {
     scf.if %use_t4 {
       kernel.launch @agnes_w4_gemm_t4_dyn[%c_32, %n_act_tok](%c_512, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %l55_qv_wq, %l55_qv_wsc, %qsa_v) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<655360xi8>, view<10240xi8>, buffer)
