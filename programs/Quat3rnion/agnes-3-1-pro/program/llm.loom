@@ -21959,7 +21959,10 @@ kernel.def target(@agnes_df_w32) export("agnes_ngram6_propose") @agnes_ngram6_pr
           %guard = scalar.ori %multi, %outside : i1
           %recent = buffer.view %carry[%hoff] : buffer -> view<65536xi32>
           %lookback = scalar.constant 16 : i32
-          %available = scalar.minui %win_len, %hlen : i32
+          // Even a shorter history than the 6-gram search requires can
+          // signal an uncommon vocabulary. Ignore discontinuous history.
+          %valid_count = scf.select %cont, %hlen, %z32 : i32
+          %available = scalar.minui %pos0, %valid_count : i32
           %bounded = scalar.minui %available, %lookback : i32
           %histb = scalar.assume %bounded [range(%bounded, 0, 16)] : i32
           %hist = index.cast %histb : i32 to index
