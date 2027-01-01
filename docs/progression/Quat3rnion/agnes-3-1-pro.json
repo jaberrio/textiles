@@ -45,8 +45,8 @@
       ]
     },
     "prefill": {
-      "title": "6.89x faster 32K prefill (1,032 tok/s)",
-      "subtitle": "WMMA QSA, Chunked WY GDN, Fused mHC4, BM=64 MoE + 4K chunks, and StrideKV s=4 lifted 32K cold prefill from 150 to 1,032 tok/s.",
+      "title": "Cold 32K prefill reaches 1,779 tokens per second",
+      "subtitle": "On a 70 W ROG Flow Z13, fused kernels and overlapping PLE reads raised throughput from 1,019 to 1,779 tok/s on matched prompts.",
       "metric": "Prefill at 32K",
       "unit": "tokens per second",
       "milestones": [
@@ -54,14 +54,15 @@
         {"value": 165.57, "date": "2026-12-31", "author": "Quat3rnion", "label": "W4-N16K16 + W4A4/W4A8", "stage": "W4-N16K16"},
         {"value": 452.07, "date": "2026-12-31", "author": "Quat3rnion", "label": "Wave32 QSA + BF16 WMMA", "stage": "W4-N16K16"},
         {"value": 498.51, "date": "2026-12-31", "pr": 70, "author": "Quat3rnion", "label": "Dedup + fusions + W4/FP8 DFlash2", "stage": "W4-N16K16 + DFlash2"},
-        {"value": 1032.2, "date": "2027-01-01", "pr": 71, "author": "Quat3rnion", "label": "5-tier prefill + StrideKV s=4", "stage": "4K chunks + StrideKV"}
+        {"value": 1032.2, "date": "2027-01-01", "pr": 71, "author": "Quat3rnion", "label": "5-tier prefill + StrideKV s=4", "stage": "4K chunks + StrideKV"},
+        {"value": 1779.3, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "32K chunks + PLE overlap", "stage": "Z13 70 W, 32K chunks"}
       ],
       "callouts": [
-        {"title": "1,040 tok/s at 16K, 1,032 at 32K", "text": "Cold prefill hits 945.4 (4K), 960.4 (8K), 1,039.7 (16K), and 1,032.2 tok/s (32K, 42,607 tok; 41.6s vs 85.5s) with 4/4 needles.", "width": 440}
+        {"title": "First text in 18.58 seconds", "text": "The same three prompts averaged 32.41 seconds before the change. The wider prefill path needs more shared memory.", "width": 440}
       ],
       "footer": [
-        "Cold uncached 32K-target needle prompt (42,607 tokens, OBSIDIAN-3298 exact) on Frame (gfx1151, 100 W PPT, stock 110 GB pool).",
-        "github.com/peonist-ai/textiles   /   Verified on Halogen 0.27.1; top-1 92.74%, top-5 99.52%, dPPL -0.443% vs 56L BF16"
+        "#71 used a 42,607-token needle prompt on Frame at 100 W. The latest stage uses a 70 W ROG Flow Z13.",
+        "#73 on Halogen 0.27.1, four slots, 32,945 to 33,009 uncached tokens, pooled engine time."
       ]
     }
   }

@@ -38,6 +38,8 @@ Leaves **+42.19 GB** free in stock Halogen's `110,000,000,000`-byte pool from a 
 
 ## Measured Performance & Live Quality Gate (`gfx1151`, `halogen-flash-server:0.27.1`)
 
+On a 70 W ROG Flow Z13, the 32K prefill path reached **1,779.3 tok/s** over three uncached prompts. [PR #73](https://github.com/peonist-ai/textiles/pull/73) includes the matched baseline, memory cost and preliminary BetterBench `--quick` results. The measurements below cover the earlier 4K path.
+
 - **Live GPU Quality Gate vs Exact 56-Layer PyTorch BF16 Reference (`HALOGEN_LOOM_LOGPROBS=1`, opt-in; default `llm.logits = false`):**
   - Held-out prose/code/math (`413` steps): `PPL 2.4858 -> 2.4748` (**`ΔPPL = -0.443%`**), **Top-1 `92.74%`**, **Top-5 `99.52%`**, top-16 KL median **`0.01270`** / mean **`0.07716`** / p95 **`0.32300`**.
   - Chat prompts (`328` steps): `PPL 5.5247 -> 5.0832` (**`ΔPPL = -7.992%`**), **Top-1 `91.46%`**, **Top-5 `98.17%`**, top-16 KL median **`0.01107`** / mean **`0.13353`** / p95 **`0.64371`**.
