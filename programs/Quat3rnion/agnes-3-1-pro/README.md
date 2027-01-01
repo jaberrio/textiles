@@ -38,7 +38,7 @@ Leaves **+42.19 GB** free in stock Halogen's `110,000,000,000`-byte pool from a 
 
 ## Measured Performance & Live Quality Gate (`gfx1151`, `halogen-flash-server:0.27.1`)
 
-On a 70 W ROG Flow Z13, the 32K prefill path reached **1,779.3 tok/s** over three uncached prompts. [PR #73](https://github.com/peonist-ai/textiles/pull/73) includes the matched baseline, memory cost and preliminary BetterBench `--quick` results. The measurements below cover the earlier 4K path.
+On a 70 W ROG Flow Z13, the default 32K prefill path reached **1,807.1 tok/s** over three uncached prompts. [PR #73](https://github.com/peonist-ai/textiles/pull/73) includes the matched baseline, memory cost and preliminary BetterBench `--quick` results. The measurements below cover the earlier 4K path.
 
 - **Live GPU Quality Gate vs Exact 56-Layer PyTorch BF16 Reference (`HALOGEN_LOOM_LOGPROBS=1`, opt-in; default `llm.logits = false`):**
   - Held-out prose/code/math (`413` steps): `PPL 2.4858 -> 2.4748` (**`ΔPPL = -0.443%`**), **Top-1 `92.74%`**, **Top-5 `99.52%`**, top-16 KL median **`0.01270`** / mean **`0.07716`** / p95 **`0.32300`**.
@@ -64,5 +64,7 @@ On a 70 W ROG Flow Z13, the 32K prefill path reached **1,779.3 tok/s** over thre
 - **Upstream DFlash2 drafter:** [`incoai/Qwen3.8-Flash-Next-DFlash2`](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2) (`99c1a314258760758f7a3a0a40172da1029d7289`, Apache-2.0)
 
 ## Reproduction
+
+For single-stream decoding, the [optional Dyluhn recipe](packing/README.md#optional-dyluhn-drafter) builds a separate package with up to seven proposals. The prepared three-proposal default was faster with four simultaneous requests on our test machine.
 
 See [`packing/README.md`](packing/README.md) to regenerate `program/llm.loom` and repack target + DFlash2 weights from the pinned upstream checkpoints.
