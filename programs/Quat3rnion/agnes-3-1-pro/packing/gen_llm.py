@@ -3,8 +3,8 @@
 
 56L Agnes-3.1-Pro (42 GDN + 14 QSA + L1 disk-backed PLE + mHC4 + NemoChonk W4-N16K16 + Surgical-FP8)
 with runtime weight deduplication for byte-identical layers 24..31 -> 20..23 (-10.72 GB RAM)
-and native 6-gram + DFlash2 (incoai/Qwen3.8-Flash-Next-DFlash2, remapped taps [5, 15, 33, 43, 53])
-speculative decoding.
+and native 6-gram + DFlash2 speculative decoding. The default Qwen and optional
+Dyluhn profiles use taps [5, 15, 33, 43, 53]. Build the latter with prepare_dyluhn.py.
 """
 
 import argparse
@@ -274,8 +274,8 @@ def emit_mhc4_pre(lines, prefix: str, has_inject: bool, tag: str, is_verify_dyn:
 
 
 def emit_target_body(lines, is_verify: bool, *, dyluhn: bool = False):
-    up_suffix, down_suffix = ("_up", "_down") if dyluhn else ("", "")
     """Emit shared 56-layer target trunk for @llm_advance (is_verify=False) or @llm_verify (is_verify=True)."""
+    up_suffix, down_suffix = ("_up", "_down") if dyluhn else ("", "")
     lines.append("  %T = config.get @llm.tokens : index")
     lines.append("  %S = config.get @llm.spans : index")
     lines.append("  %ctx = config.get @llm.context : index")
