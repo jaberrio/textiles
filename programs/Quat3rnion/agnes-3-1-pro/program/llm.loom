@@ -198,6 +198,42 @@ kernel.def target(@agnes_w32) export("agnes_bf16_to_f32") @agnes_bf16_to_f32(%T:
   kernel.return
 }
 
+// Resolve exact per-head disk row representatives in the ordinary BF16 conversion.
+kernel.def target(@agnes_w32) export("agnes_ple_mapped") @agnes_ple_mapped(%T: index) {
+  %c10 = index.constant 10 : index
+  %c1 = index.constant 1 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%c10, %T, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%T_a: index, %src_b: buffer, %dst_b: buffer) {
+  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %o0 = index.constant 0 : offset
+  %c256 = index.constant 256 : index
+  %wg = kernel.workgroup.id<x> : index
+  %t_raw = kernel.workgroup.id<y> : index
+  %t = index.assume %t_raw [lt(%t_raw, %T)] : index
+  %tid = kernel.workitem.id<x> : index
+  %d0 = index.mul %wg, %c256 : index
+  %d = index.add %d0, %tid : index
+  %c16 = index.constant 16 : index
+  %c160 = index.constant 160 : index
+  %bytes = index.constant 5120 : offset
+  %map_at = index.scale %T, %bytes : index, offset -> offset
+  %map = buffer.view %src_b[%map_at] : buffer -> view<[%T]x16xi32>
+  %head = index.div %d, %c160 : index
+  %slot = index.rem %d, %c160 : index
+  %owner = view.load %map[%t, %head] : view<[%T]x16xi32> -> i32
+  %ob = scalar.assume %owner [range(%owner, 0, 65535)] : i32
+  %addr = index.cast %ob : i32 to index
+  %rows = index.mul %T, %c16 : index
+  %pick = index.assume %addr [lt(%addr, %rows)] : index
+  %sv = buffer.view %src_b[%o0] : buffer -> view<[%rows]x160xbf16>
+  %dv = buffer.view %dst_b[%o0] : buffer -> view<[%T]x2560xf32>
+  %bf = view.load %sv[%pick, %slot] : view<[%rows]x160xbf16> -> bf16
+  %f = scalar.extf %bf : bf16 to f32
+  view.store %f, %dv[%t, %d] : f32, view<[%T]x2560xf32>
+  kernel.return
+}
+
 // ---- 3. mHC4 zero-centered per-stream RMSNorm (4 x 2560, 1 + w) ----
 kernel.def target(@agnes_w32) export("agnes_hc_norm_4x2560") @agnes_hc_norm_4x2560(%T: index) {
   %c4 = index.constant 4 : index
@@ -22149,7 +22185,12 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
 
   // ================= Layer 1 (GDN, +PLE) =================
+  %ple_mapped = index.cmp uge, %T, %c_256 : index
+  scf.if %ple_mapped {
+  kernel.launch @agnes_ple_mapped[%T](%T, %residual, %blk_in) : [index](index, buffer, buffer)
+  } else {
   kernel.launch @agnes_bf16_to_f32[%T](%T, %residual, %blk_in) : [index](index, buffer, buffer)
+  }
   %ple_kp_c = command.parameter %weights, "l1.ple.key_proj.codes" : view<26214400xi8>
   %ple_kp_s = command.parameter %weights, "l1.ple.key_proj.scales" : view<819200xi8>
   scf.if %use_wmma {
@@ -35800,7 +35841,12 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   kernel.launch @agnes_moe_reduce_hc_inject[%T](%T, %moe_dn, %route_ws, %tmp_a, %gdn_a, %hc_inj, %x4) : [index](index, buffer, buffer, buffer, buffer, buffer, buffer)
 
   // ================= Layer 1 (GDN, +PLE) =================
+  %ple_mapped = index.cmp uge, %T, %c_256 : index
+  scf.if %ple_mapped {
+  kernel.launch @agnes_ple_mapped[%T](%T, %residual, %blk_in) : [index](index, buffer, buffer)
+  } else {
   kernel.launch @agnes_bf16_to_f32[%T](%T, %residual, %blk_in) : [index](index, buffer, buffer)
+  }
   %ple_kp_c = command.parameter %weights, "l1.ple.key_proj.codes" : view<26214400xi8>
   %ple_kp_s = command.parameter %weights, "l1.ple.key_proj.scales" : view<819200xi8>
   scf.if %use_wmma {

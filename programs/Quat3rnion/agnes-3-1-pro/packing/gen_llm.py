@@ -476,7 +476,12 @@ def emit_target_body(lines, is_verify: bool):
         lines.append(f"  // ================= Layer {l} ({'QSA' if l in QSA_LAYERS else 'GDN'}{', +PLE' if l == PLE_LAYER else ''}{dedup_note}) =================")
 
         if l == PLE_LAYER:
+            lines.append("  %ple_mapped = index.cmp uge, %T, %c_256 : index")
+            lines.append("  scf.if %ple_mapped {")
+            lines.append("  kernel.launch @agnes_ple_mapped[%T](%T, %residual, %blk_in) : [index](index, buffer, buffer)")
+            lines.append("  } else {")
             lines.append("  kernel.launch @agnes_bf16_to_f32[%T](%T, %residual, %blk_in) : [index](index, buffer, buffer)")
+            lines.append("  }")
             emit_fp8_lin(lines, "l1.ple.key_proj", 10240, 2560, "%blk_in", "%tmp_a", "%T", "%use_wmma", "%T_t64", "ple_kp", is_verify_dyn=is_verify)
             emit_fp8_lin(lines, "l1.ple.value_proj", 2560, 2560, "%blk_in", "%blk_out", "%T", "%use_wmma", "%T_t64", "ple_vp", is_verify_dyn=is_verify)
             lines.append('  %ple_nk = command.parameter %weights, "l1.ple.norm_key" : view<40960xi8>')

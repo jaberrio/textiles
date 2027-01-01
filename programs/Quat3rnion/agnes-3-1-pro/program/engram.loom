@@ -290,7 +290,192 @@ kernel.def export("agnes_ple_records") @agnes_ple_records(%tokens: index) {
 config.decl @llm.tokens : %value: index where [range(%value, 1, 4096)]
 config.decl @llm.spans : %value: index where [range(%value, 1, 4096)]
 
-command.def public @llm_ple_requests() launch(%weights: buffer, %metadata: buffer, %tokens: buffer, %origins: buffer, %arena: buffer, %requests: buffer) {
+// For each file, try one representative per hash bucket. Only coalesce a
+// request if its full source byte offset matches. Collisions keep a normal read.
+// The residual staging area starts with T x 16 x 320 bytes and the owner map
+// follows it. Both are consumed before the DFlash2 taps overwrite the area.
+kernel.def export("agnes_ple_unique") @agnes_ple_unique() {
+  %one = index.constant 1 : index
+  %four = index.constant 4 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%four, %one, %one) workgroup_size(%th, %one, %one) : index
+} launch(%t_arg: index, %raw: buffer, %requests: buffer, %residual: buffer) {
+  %T = index.assume %t_arg [range(%t_arg, 1, 4096)] : index
+  %o0 = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %step = index.constant 256 : index
+  %bins = index.constant 16381 : index
+  %record = index.constant 64 : offset
+  %ple_bytes = index.constant 5120 : offset
+  %map_at = index.scale %T, %ple_bytes : index, offset -> offset
+  %maps = buffer.view %residual[%map_at] : buffer -> view<[%T]x16xi32>
+  %th = kernel.workitem.id<x> : index
+  %grp = kernel.workgroup.id<x> : index
+  %capacity = index.mul %T, %c4 : index
+  %stride = index.add %capacity, %c1 : index
+  %list = index.mul %grp, %stride : index
+  %at = index.scale %list, %record : index, offset -> offset
+  %start = index.add %at, %record : offset
+  %hdr = buffer.view %raw[%at] : buffer -> view<8xi64>
+  %outh = buffer.view %requests[%at] : buffer -> view<8xi64>
+  %rec = buffer.view %raw[%start] : buffer -> view<[%capacity]x8xi64>
+  %out = buffer.view %requests[%start] : buffer -> view<[%capacity]x8xi64>
+  %live = view.load %hdr[0] : view<8xi64> -> i64
+  %bound = scalar.assume %live [range(%live, 1, 16384)] : i64
+  %n = index.cast %bound : i64 to index
+  %sz = index.constant 65536 : offset
+  %off_counter = index.constant 65532 : offset
+  %scratch = buffer.alloca<workgroup> align(16) %sz : buffer
+  %winner = buffer.view %scratch[%o0] : buffer -> view<16381xi32>
+  %count = buffer.view %scratch[%off_counter] : buffer -> view<1xi32>
+  %zero = scalar.constant 0 : i32
+  %one = scalar.constant 1 : i32
+  %lead = index.cmp eq, %th, %c0 : index
+  scf.if %lead {
+    view.store %zero, %count[0] : i32, view<1xi32>
+  }
+  %hop = index.constant 1024 : index
+  scf.for %hcol = [%c0 to %c4 step %c1] {
+    %begin = index.madd %th, %c4, %hcol : index
+    // Exact full-offset comparisons. Each lane reuses the same map
+    // entries between passes. Table collisions that survive keep their own read.
+    %pending = scalar.constant -1 : i32
+    scf.for %b = [%th to %bins step %step] {
+      %kb = index.assume %b [range(%b, 0, 16380)] : index
+      view.store %zero, %winner[%kb] : i32, view<16381xi32>
+    }
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    scf.for %i = [%begin to %n step %hop] {
+      %k = index.assume %i [lt(%i, %capacity)] : index
+      %addr = view.load %rec[%k, 0] : view<[%capacity]x8xi64> -> i64
+      %lo = scalar.trunci %addr : i64 to i32
+      %shift = scalar.constant 6 : i32
+      %norm = scalar.shrui %lo, %shift : i32
+      %pos = index.cast %norm : i32 to index
+      %key = index.rem %pos, %bins : index
+      %ki = index.cast %k : index to i32
+      %old = view.atomic.rmw<maxsi> %ki, %winner[%key] {ordering = relaxed, scope = workgroup} : i32, view<16381xi32> -> i32
+    }
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    scf.for %i = [%begin to %n step %hop] {
+      %k = index.assume %i [lt(%i, %capacity)] : index
+      %my_row = index.div %k, %c4 : index
+      %my_t = index.assume %my_row [lt(%my_row, %T)] : index
+      %my_h = index.madd %grp, %c4, %hcol : index
+        %addr = view.load %rec[%k, 0] : view<[%capacity]x8xi64> -> i64
+        %lo = scalar.trunci %addr : i64 to i32
+        %shift = scalar.constant 6 : i32
+        %norm = scalar.shrui %lo, %shift : i32
+        %pos = index.cast %norm : i32 to index
+        %key = index.rem %pos, %bins : index
+        %rep32 = view.load %winner[%key] : view<16381xi32> -> i32
+        %rep_b = scalar.assume %rep32 [range(%rep32, 0, 16383)] : i32
+        %idx = index.cast %rep_b : i32 to index
+        %rep = index.assume %idx [lt(%idx, %capacity)] : index
+        %ref_addr = view.load %rec[%rep, 0] : view<[%capacity]x8xi64> -> i64
+        %same = scalar.cmpi eq, %addr, %ref_addr : i64
+        %mark = scf.select %same, %rep32, %pending : i32
+        view.store %mark, %maps[%my_t, %my_h] : i32, view<[%T]x16xi32>
+    }
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    scf.for %b = [%th to %bins step %step] {
+      %kb = index.assume %b [range(%b, 0, 16380)] : index
+      view.store %zero, %winner[%kb] : i32, view<16381xi32>
+    }
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    scf.for %i = [%begin to %n step %hop] {
+      %k = index.assume %i [lt(%i, %capacity)] : index
+      %my_row = index.div %k, %c4 : index
+      %my_t = index.assume %my_row [lt(%my_row, %T)] : index
+      %my_h = index.madd %grp, %c4, %hcol : index
+      %prior = view.load %maps[%my_t, %my_h] : view<[%T]x16xi32> -> i32
+      %todo = scalar.cmpi slt, %prior, %zero : i32
+      scf.if %todo {
+      %addr = view.load %rec[%k, 0] : view<[%capacity]x8xi64> -> i64
+      %lo = scalar.trunci %addr : i64 to i32
+      %shift = scalar.constant 6 : i32
+      %norm = scalar.shrui %lo, %shift : i32
+      %pos = index.cast %norm : i32 to index
+      %key = index.rem %pos, %bins : index
+      %ki = index.cast %k : index to i32
+      %old = view.atomic.rmw<maxsi> %ki, %winner[%key] {ordering = relaxed, scope = workgroup} : i32, view<16381xi32> -> i32
+      }
+    }
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    scf.for %i = [%begin to %capacity step %hop] {
+      %k = index.assume %i [lt(%i, %capacity)] : index
+      %in = index.cmp ult, %k, %n : index
+      %chosen = scf.if %in -> (index) {
+      %my_row = index.div %k, %c4 : index
+      %my_t = index.assume %my_row [lt(%my_row, %T)] : index
+      %my_h = index.madd %grp, %c4, %hcol : index
+      %prior = view.load %maps[%my_t, %my_h] : view<[%T]x16xi32> -> i32
+      %todo = scalar.cmpi slt, %prior, %zero : i32
+        %owner = scf.if %todo -> (index) {
+        %addr = view.load %rec[%k, 0] : view<[%capacity]x8xi64> -> i64
+        %lo = scalar.trunci %addr : i64 to i32
+        %shift = scalar.constant 6 : i32
+        %norm = scalar.shrui %lo, %shift : i32
+        %pos = index.cast %norm : i32 to index
+        %key = index.rem %pos, %bins : index
+        %rep32 = view.load %winner[%key] : view<16381xi32> -> i32
+        %rep_b = scalar.assume %rep32 [range(%rep32, 0, 16383)] : i32
+        %idx = index.cast %rep_b : i32 to index
+        %rep = index.assume %idx [lt(%idx, %capacity)] : index
+        %ref_addr = view.load %rec[%rep, 0] : view<[%capacity]x8xi64> -> i64
+        %same = scalar.cmpi eq, %addr, %ref_addr : i64
+          %pick = scf.select %same, %rep, %k : index
+          scf.yield %pick : index
+        } else {
+          %stored = scalar.assume %prior [range(%prior, 0, 131071)] : i32
+          %raw_own = index.cast %stored : i32 to index
+          %valid_own = index.assume %raw_own [lt(%raw_own, %capacity)] : index
+          scf.yield %valid_own : index
+        }
+        %keep = index.cmp eq, %owner, %k : index
+        scf.if %keep {
+          %next = view.atomic.rmw<addi> %one, %count[0] {ordering = relaxed, scope = workgroup} : i32, view<1xi32> -> i32
+          %nb = scalar.assume %next [range(%next, 0, 16383)] : i32
+          %j = index.cast %nb : i32 to index
+          %slot = index.assume %j [lt(%j, %capacity)] : index
+          scf.for %h = [%c0 to %c8 step %c1] unroll {
+            %w = view.load %rec[%k, %h] : view<[%capacity]x8xi64> -> i64
+            view.store %w, %out[%slot, %h] : i64, view<[%capacity]x8xi64>
+          }
+        }
+        scf.yield %owner : index
+      } else {
+        scf.yield %k : index
+      }
+      %t = index.div %k, %c4 : index
+      %tb = index.assume %t [lt(%t, %T)] : index
+      %col = index.rem %k, %c4 : index
+      %head = index.madd %grp, %c4, %col : index
+      %to = index.div %chosen, %c4 : index
+      %co = index.rem %chosen, %c4 : index
+      %ho = index.madd %grp, %c4, %co : index
+      %owner_idx = index.madd %to, %c16, %ho : index
+      %owner32 = index.cast %owner_idx : index to i32
+      view.store %owner32, %maps[%tb, %head] : i32, view<[%T]x16xi32>
+    }
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  }
+  %small = index.cmp ult, %th, %c8 : index
+  scf.if %small {
+    %col = index.assume %th [range(%th, 0, 7)] : index
+    %num = view.load %count[0] : view<1xi32> -> i32
+    %v = scf.select %lead, %num, %zero : i32
+    %v64 = scalar.extui %v : i32 to i64
+    view.store %v64, %outh[%col] : i64, view<8xi64>
+  }
+  kernel.return
+}
+
+command.def public @llm_ple_requests() launch(%weights: buffer, %metadata: buffer, %tokens: buffer, %origins: buffer, %arena: buffer, %requests: buffer, %residual: buffer) {
   %T = config.get @llm.tokens : index
   %S = config.get @llm.spans : index
   %slot = index.constant 12 : offset
@@ -300,6 +485,18 @@ command.def public @llm_ple_requests() launch(%weights: buffer, %metadata: buffe
   %primes = command.parameter %weights, "ple.primes" : view<128xi8>
   %loc_off = command.parameter %weights, "ple.local_offsets" : view<128xi8>
   kernel.launch @agnes_ple_gather_hist[%S](%T, %S, %metadata, %tokens, %origins, %arena, %seq) : [index](index, index, buffer, buffer, buffer, buffer, buffer)
-  kernel.launch @agnes_ple_records[%T](%T, %S, %metadata, %origins, %arena, %seq, %mul, %primes, %loc_off, %requests) : [index](index, index, buffer, buffer, buffer, buffer, view<24xi8>, view<128xi8>, view<128xi8>, buffer)
+  %c256 = index.constant 256 : index
+  %coalesce = index.cmp uge, %T, %c256 : index
+  scf.if %coalesce {
+    %per_token = index.constant 1024 : offset
+    %headers = index.constant 256 : offset
+    %records = index.scale %T, %per_token : index, offset -> offset
+    %total = index.add %headers, %records : offset
+    %raw = buffer.alloca<global> align(256) %total : buffer
+    kernel.launch @agnes_ple_records[%T](%T, %S, %metadata, %origins, %arena, %seq, %mul, %primes, %loc_off, %raw) : [index](index, index, buffer, buffer, buffer, buffer, view<24xi8>, view<128xi8>, view<128xi8>, buffer)
+    kernel.launch @agnes_ple_unique[](%T, %raw, %requests, %residual) : [](index, buffer, buffer, buffer)
+  } else {
+    kernel.launch @agnes_ple_records[%T](%T, %S, %metadata, %origins, %arena, %seq, %mul, %primes, %loc_off, %requests) : [index](index, index, buffer, buffer, buffer, buffer, view<24xi8>, view<128xi8>, view<128xi8>, buffer)
+  }
   command.return
 }

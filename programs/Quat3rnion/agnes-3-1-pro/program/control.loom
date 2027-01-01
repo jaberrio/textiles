@@ -1702,7 +1702,7 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
 
   %root = func.call @request_buffer(%ordinal) : (i32) -> (ref<@HalBuffer>)
   %requests = ref.borrow %root : ref<@HalBuffer> -> ptr<@HalBuffer>
-  %work = func.call @execute_5(%stage, %metadata, %tokens, %origins, %state, %requests) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %work = func.call @execute_6(%stage, %metadata, %tokens, %origins, %state, %requests, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
   %produced = func.call @fence(%work) : (i64) -> (ref<@HalFence>)
   %wait = ref.borrow %produced : ref<@HalFence> -> ptr<@HalFence>
   %k0 = global.load @ple_k0 : buffer
