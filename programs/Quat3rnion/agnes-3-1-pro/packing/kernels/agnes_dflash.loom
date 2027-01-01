@@ -3,11 +3,11 @@
 //     [0, 256)              64 x i32 header: [0]=hist_len, [1]=hist_end_pos, [2]=kv_base_pos, [3]=kv_end_pos
 //     [256, 262,400)        65,536 x i32 rolling 6-gram token history ring
 //     [262,400, 42,205,440) 5 x 2048 x 2 x 1024 x bf16 DFlash2 sliding-window KV ring
-// - DFlash2 math (exact match to incoai/Qwen3.8-Flash-Next-DFlash2):
+// - DFlash2 features and weights (incoai/Qwen3.8-Flash-Next-DFlash2):
 //     tap layers [5, 15, 33, 43, 53] (4-stream HC mean), fc[2560,12800], hidden_norm[2560],
 //     5 bidirectional (is_causal=false) Qwen3 layers (32Q/8KV, head_dim=128, rope_theta=10000,
 //     sliding_window=2048, grouped dynamic 2-tap conv g=16), mask_token_id=248077,
-//     exact FP8-blk64 lm_head top-16 + rank-256 predecessor/successor codebook selector.
+//     FP8-blk64 draft lm_head top-16 and rank-256 predecessor/successor codebooks.
 
 amdgpu.target<gfx11-generic> @agnes_df_w32 {subgroup_size = 32}
 
@@ -357,8 +357,23 @@ kernel.def target(@agnes_df_w32) export("agnes_df_fp8_wmma_t16") @agnes_df_fp8_w
   %ny = index.cast %nt_b : i32 to index
   %c1 = index.constant 1 : index
   %th = index.constant 128 : index
-  kernel.launch.config workgroups(%M_t64, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
-} launch(%M_a: index, %K_a: index, %Tcap_a: index, %x_is_bf16: i1, %n_live_b: buffer, %x_b: buffer, %codes_b: buffer, %scales_b: buffer, %out_b: buffer) {
+  %zero = index.constant 0 : index
+  // Only the draft vocabulary projection uses zero as its grid argument.
+  // All other projections, including the target head, use their full fixed width.
+  %indirect = index.cmp eq, %M_t64, %zero : index
+  %grid0 = scf.if %indirect -> (index) {
+    %off4 = index.constant 4 : offset
+    %gv = buffer.view %n_live_b[%off4] : buffer -> view<1xi32>
+    %g32 = view.load %gv[0] : view<1xi32> -> i32
+    %gb = scalar.assume %g32 [range(%g32, 1552, 3880)] : i32
+    %gx = index.cast %gb : i32 to index
+    scf.yield %gx : index
+  } else {
+    scf.yield %M_t64 : index
+  }
+  %grid = index.assume %grid0 [range(%grid0, 1, 3880)] : index
+  kernel.launch.config workgroups(%grid, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%M_a: index, %K_a: index, %Tcap_a: index, %x_is_bf16: i1, %draft_head: i1, %n_live_b: buffer, %x_b: buffer, %codes_b: buffer, %scales_b: buffer, %out_b: buffer) {
   %x, %codes, %scales, %out = buffer.assume.noalias %x_b, %codes_b, %scales_b, %out_b : buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
@@ -379,7 +394,25 @@ kernel.def target(@agnes_df_w32) export("agnes_df_fp8_wmma_t16") @agnes_df_fp8_w
   %T_r = index.cast %nb : i32 to index
   %T = index.min %T_r, %Tcap : index
 
-  %wg_m = kernel.workgroup.id<x> : index
+  %tile = kernel.workgroup.id<x> : index
+  // Keep original token IDs. A short launch covers [0, 98304) and
+  // [247296, 248320), including control tokens, with no logit repacking.
+  %wg_m = scf.if %draft_head -> (index) {
+    %off4 = index.constant 4 : offset
+    %gv = buffer.view %n_live_b[%off4] : buffer -> view<1xi32>
+    %g32 = view.load %gv[0] : view<1xi32> -> i32
+    %width = scalar.constant 3880 : i32
+    %short = scalar.cmpi ult, %g32, %width : i32
+    %prefix = index.constant 1536 : index
+    %tail = index.cmp uge, %tile, %prefix : index
+    %shift = scalar.andi %short, %tail : i1
+    %skip = index.constant 2328 : index
+    %alt = index.add %tile, %skip : index
+    %mapped = scf.select %shift, %alt, %tile : index
+    scf.yield %mapped : index
+  } else {
+    scf.yield %tile : index
+  }
   %wg_t = kernel.workgroup.id<y> : index
   %tid_r = kernel.workitem.id<x> : index
   %tid = index.assume %tid_r [range(%tid_r, 0, 127)] : index
@@ -1169,7 +1202,39 @@ kernel.def target(@agnes_df_w32) export("agnes_ngram6_propose") @agnes_ngram6_pr
           }
           view.store %z32, %ndfv[%sid] : i32, view<[%S_cap]xi32>
         } else {
-          view.store %one32, %ndfv[%sid] : i32, view<[%S_cap]xi32>
+          // Only one unmixed request can use the shortlist. Fall back to
+          // all rows if the anchor or recent valid history needs the middle range.
+          // need_df is 0 for a 6-gram hit, 1 for shortlist, 2 for full projection.
+          %prefix = scalar.constant 98304 : i32
+          %tail = scalar.constant 247296 : i32
+          %hi0 = scalar.cmpi uge, %q5, %prefix : i32
+          %mid0 = scalar.cmpi ult, %q5, %tail : i32
+          %outside = scalar.andi %hi0, %mid0 : i1
+          %many = scalar.cmpi ne, %cnt, %one32 : i32
+          %multi = scalar.ori %many, %is_mixed : i1
+          %guard = scalar.ori %multi, %outside : i1
+          %recent = buffer.view %carry[%hoff] : buffer -> view<65536xi32>
+          %lookback = scalar.constant 16 : i32
+          %available = scalar.minui %win_len, %hlen : i32
+          %bounded = scalar.minui %available, %lookback : i32
+          %histb = scalar.assume %bounded [range(%bounded, 0, 16)] : i32
+          %hist = index.cast %histb : i32 to index
+          %use_full = scf.for %j = [%c0 to %hist step %c1](%fallback = %guard : i1) -> (i1) {
+            %idx32 = index.cast %j : index to i32
+            %delta = scalar.addi %idx32, %one32 : i32
+            %pos2 = scalar.subi %pos0, %delta : i32
+            %slot2 = scalar.andi %pos2, %rmask : i32
+            %slb = scalar.assume %slot2 [range(%slot2, 0, 65535)] : i32
+            %slot_i = index.cast %slb : i32 to index
+            %rt = view.load %recent[%slot_i] : view<65536xi32> -> i32
+            %hi = scalar.cmpi uge, %rt, %prefix : i32
+            %mid = scalar.cmpi ult, %rt, %tail : i32
+            %out = scalar.andi %hi, %mid : i1
+            %any = scalar.ori %out, %fallback : i1
+            scf.yield %any : i1
+          }
+          %need = scf.select %use_full, %c2_32, %one32 : i32
+          view.store %need, %ndfv[%sid] : i32, view<[%S_cap]xi32>
         }
       }
     } else {
@@ -1227,6 +1292,22 @@ kernel.def target(@agnes_df_w32) export("agnes_df_plan_propose") @agnes_df_plan_
   view.store %cnt32, %nsv[0] : i32, view<1xi32>
   view.store %nt32, %ntv[0] : i32, view<1xi32>
   view.store %np32, %npv[0] : i32, view<1xi32>
+  // n_df_pred owns 16 bytes. Word 0 counts prediction rows, word 1
+  // counts projected vocabulary tiles of 64 rows each.
+  %full_flag = scalar.constant 2 : i32
+  %off4 = index.constant 4 : offset
+  %gridv = buffer.view %n_df_pred[%off4] : buffer -> view<1xi32>
+  %any = scf.for %j = [%c0 to %S_cap step %c1](%mx = %z32 : i32) -> (i32) {
+    %j1 = index.assume %j [lt(%j, %S_cap)] : index
+    %req = view.load %ndfv[%j1] : view<[%S_cap]xi32> -> i32
+    %next = scalar.maxui %mx, %req : i32
+    scf.yield %next : i32
+  }
+  %full = scalar.cmpi eq, %any, %full_flag : i32
+  %all_tiles = scalar.constant 3880 : i32
+  %short_tiles = scalar.constant 1552 : i32
+  %grid = scf.select %full, %all_tiles, %short_tiles : i32
+  view.store %grid, %gridv[0] : i32, view<1xi32>
   kernel.return
 }
 
@@ -1841,7 +1922,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_chunk_max") @agnes_df_chunk_ma
   %c1 = index.constant 1 : index
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c970, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
-} launch(%Pcap_a: index, %logits: buffer, %partials: buffer) {
+} launch(%Pcap_a: index, %grid_b: buffer, %logits: buffer, %partials: buffer) {
   %Pcap = index.assume %Pcap_a [range(%Pcap_a, 1, 28)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
@@ -1855,7 +1936,25 @@ kernel.def target(@agnes_df_w32) export("agnes_df_chunk_max") @agnes_df_chunk_ma
   %pv = buffer.view %partials[%o0] : buffer -> view<[%Pcap]x970x2xi32>
   %base = index.mul %ch, %c256 : index
   %vid = index.add %base, %tid : index
-  %sc = view.load %lv[%pr, %vid] : view<[%Pcap]x248320xf32> -> f32
+  %off4 = index.constant 4 : offset
+  %gv = buffer.view %grid_b[%off4] : buffer -> view<1xi32>
+  %g32 = view.load %gv[0] : view<1xi32> -> i32
+  %width = scalar.constant 3880 : i32
+  %full = scalar.cmpi eq, %g32, %width : i32
+  %prefix = index.constant 384 : index
+  %tail = index.constant 966 : index
+  %common = index.cmp ult, %ch, %prefix : index
+  %special = index.cmp uge, %ch, %tail : index
+  %in_short = scalar.ori %common, %special : i1
+  %active = scalar.ori %full, %in_short : i1
+  // Fill the partial for every skipped chunk without reading unwritten logits.
+  %sc = scf.if %active -> (f32) {
+    %logit = view.load %lv[%pr, %vid] : view<[%Pcap]x248320xf32> -> f32
+    scf.yield %logit : f32
+  } else {
+    %low = scalar.constant -3.0e38 : f32
+    scf.yield %low : f32
+  }
   %mx = kernel.workgroup.reduce<maxnumf> %sc : f32
   %won = scalar.cmpf oeq, %sc, %mx : f32
   %vid32 = index.cast %vid : index to i32
@@ -1871,7 +1970,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_chunk_max") @agnes_df_chunk_ma
   kernel.return
 }
 
-// ---- 6K. DFlash2 exact Top-16 extraction per draft step ----
+// ---- 6K. Top 16 among the projected proposal rows for each draft step ----
 kernel.def target(@agnes_df_w32) export("agnes_df_top16") @agnes_df_top16(%n_pred_b: buffer) {
   %o0 = index.constant 0 : offset
   %nv = buffer.view %n_pred_b[%o0] : buffer -> view<1xi32>

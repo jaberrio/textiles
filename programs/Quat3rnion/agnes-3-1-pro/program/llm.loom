@@ -20747,11 +20747,11 @@ kernel.def target(@agnes_spec_w32) export("agnes_spec_accept") @agnes_spec_accep
 //     [0, 256)              64 x i32 header: [0]=hist_len, [1]=hist_end_pos, [2]=kv_base_pos, [3]=kv_end_pos
 //     [256, 262,400)        65,536 x i32 rolling 6-gram token history ring
 //     [262,400, 42,205,440) 5 x 2048 x 2 x 1024 x bf16 DFlash2 sliding-window KV ring
-// - DFlash2 math (exact match to incoai/Qwen3.8-Flash-Next-DFlash2):
+// - DFlash2 features and weights (incoai/Qwen3.8-Flash-Next-DFlash2):
 //     tap layers [5, 15, 33, 43, 53] (4-stream HC mean), fc[2560,12800], hidden_norm[2560],
 //     5 bidirectional (is_causal=false) Qwen3 layers (32Q/8KV, head_dim=128, rope_theta=10000,
 //     sliding_window=2048, grouped dynamic 2-tap conv g=16), mask_token_id=248077,
-//     exact FP8-blk64 lm_head top-16 + rank-256 predecessor/successor codebook selector.
+//     FP8-blk64 draft lm_head top-16 and rank-256 predecessor/successor codebooks.
 
 amdgpu.target<gfx11-generic> @agnes_df_w32 {subgroup_size = 32}
 
@@ -21101,8 +21101,23 @@ kernel.def target(@agnes_df_w32) export("agnes_df_fp8_wmma_t16") @agnes_df_fp8_w
   %ny = index.cast %nt_b : i32 to index
   %c1 = index.constant 1 : index
   %th = index.constant 128 : index
-  kernel.launch.config workgroups(%M_t64, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
-} launch(%M_a: index, %K_a: index, %Tcap_a: index, %x_is_bf16: i1, %n_live_b: buffer, %x_b: buffer, %codes_b: buffer, %scales_b: buffer, %out_b: buffer) {
+  %zero = index.constant 0 : index
+  // Only the draft vocabulary projection uses zero as its grid argument.
+  // All other projections, including the target head, use their full fixed width.
+  %indirect = index.cmp eq, %M_t64, %zero : index
+  %grid0 = scf.if %indirect -> (index) {
+    %off4 = index.constant 4 : offset
+    %gv = buffer.view %n_live_b[%off4] : buffer -> view<1xi32>
+    %g32 = view.load %gv[0] : view<1xi32> -> i32
+    %gb = scalar.assume %g32 [range(%g32, 1552, 3880)] : i32
+    %gx = index.cast %gb : i32 to index
+    scf.yield %gx : index
+  } else {
+    scf.yield %M_t64 : index
+  }
+  %grid = index.assume %grid0 [range(%grid0, 1, 3880)] : index
+  kernel.launch.config workgroups(%grid, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%M_a: index, %K_a: index, %Tcap_a: index, %x_is_bf16: i1, %draft_head: i1, %n_live_b: buffer, %x_b: buffer, %codes_b: buffer, %scales_b: buffer, %out_b: buffer) {
   %x, %codes, %scales, %out = buffer.assume.noalias %x_b, %codes_b, %scales_b, %out_b : buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
@@ -21123,7 +21138,25 @@ kernel.def target(@agnes_df_w32) export("agnes_df_fp8_wmma_t16") @agnes_df_fp8_w
   %T_r = index.cast %nb : i32 to index
   %T = index.min %T_r, %Tcap : index
 
-  %wg_m = kernel.workgroup.id<x> : index
+  %tile = kernel.workgroup.id<x> : index
+  // Keep original token IDs. A short launch covers [0, 98304) and
+  // [247296, 248320), including control tokens, with no logit repacking.
+  %wg_m = scf.if %draft_head -> (index) {
+    %off4 = index.constant 4 : offset
+    %gv = buffer.view %n_live_b[%off4] : buffer -> view<1xi32>
+    %g32 = view.load %gv[0] : view<1xi32> -> i32
+    %width = scalar.constant 3880 : i32
+    %short = scalar.cmpi ult, %g32, %width : i32
+    %prefix = index.constant 1536 : index
+    %tail = index.cmp uge, %tile, %prefix : index
+    %shift = scalar.andi %short, %tail : i1
+    %skip = index.constant 2328 : index
+    %alt = index.add %tile, %skip : index
+    %mapped = scf.select %shift, %alt, %tile : index
+    scf.yield %mapped : index
+  } else {
+    scf.yield %tile : index
+  }
   %wg_t = kernel.workgroup.id<y> : index
   %tid_r = kernel.workitem.id<x> : index
   %tid = index.assume %tid_r [range(%tid_r, 0, 127)] : index
@@ -21913,7 +21946,39 @@ kernel.def target(@agnes_df_w32) export("agnes_ngram6_propose") @agnes_ngram6_pr
           }
           view.store %z32, %ndfv[%sid] : i32, view<[%S_cap]xi32>
         } else {
-          view.store %one32, %ndfv[%sid] : i32, view<[%S_cap]xi32>
+          // Only one unmixed request can use the shortlist. Fall back to
+          // all rows if the anchor or recent valid history needs the middle range.
+          // need_df is 0 for a 6-gram hit, 1 for shortlist, 2 for full projection.
+          %prefix = scalar.constant 98304 : i32
+          %tail = scalar.constant 247296 : i32
+          %hi0 = scalar.cmpi uge, %q5, %prefix : i32
+          %mid0 = scalar.cmpi ult, %q5, %tail : i32
+          %outside = scalar.andi %hi0, %mid0 : i1
+          %many = scalar.cmpi ne, %cnt, %one32 : i32
+          %multi = scalar.ori %many, %is_mixed : i1
+          %guard = scalar.ori %multi, %outside : i1
+          %recent = buffer.view %carry[%hoff] : buffer -> view<65536xi32>
+          %lookback = scalar.constant 16 : i32
+          %available = scalar.minui %win_len, %hlen : i32
+          %bounded = scalar.minui %available, %lookback : i32
+          %histb = scalar.assume %bounded [range(%bounded, 0, 16)] : i32
+          %hist = index.cast %histb : i32 to index
+          %use_full = scf.for %j = [%c0 to %hist step %c1](%fallback = %guard : i1) -> (i1) {
+            %idx32 = index.cast %j : index to i32
+            %delta = scalar.addi %idx32, %one32 : i32
+            %pos2 = scalar.subi %pos0, %delta : i32
+            %slot2 = scalar.andi %pos2, %rmask : i32
+            %slb = scalar.assume %slot2 [range(%slot2, 0, 65535)] : i32
+            %slot_i = index.cast %slb : i32 to index
+            %rt = view.load %recent[%slot_i] : view<65536xi32> -> i32
+            %hi = scalar.cmpi uge, %rt, %prefix : i32
+            %mid = scalar.cmpi ult, %rt, %tail : i32
+            %out = scalar.andi %hi, %mid : i1
+            %any = scalar.ori %out, %fallback : i1
+            scf.yield %any : i1
+          }
+          %need = scf.select %use_full, %c2_32, %one32 : i32
+          view.store %need, %ndfv[%sid] : i32, view<[%S_cap]xi32>
         }
       }
     } else {
@@ -21971,6 +22036,22 @@ kernel.def target(@agnes_df_w32) export("agnes_df_plan_propose") @agnes_df_plan_
   view.store %cnt32, %nsv[0] : i32, view<1xi32>
   view.store %nt32, %ntv[0] : i32, view<1xi32>
   view.store %np32, %npv[0] : i32, view<1xi32>
+  // n_df_pred owns 16 bytes. Word 0 counts prediction rows, word 1
+  // counts projected vocabulary tiles of 64 rows each.
+  %full_flag = scalar.constant 2 : i32
+  %off4 = index.constant 4 : offset
+  %gridv = buffer.view %n_df_pred[%off4] : buffer -> view<1xi32>
+  %any = scf.for %j = [%c0 to %S_cap step %c1](%mx = %z32 : i32) -> (i32) {
+    %j1 = index.assume %j [lt(%j, %S_cap)] : index
+    %req = view.load %ndfv[%j1] : view<[%S_cap]xi32> -> i32
+    %next = scalar.maxui %mx, %req : i32
+    scf.yield %next : i32
+  }
+  %full = scalar.cmpi eq, %any, %full_flag : i32
+  %all_tiles = scalar.constant 3880 : i32
+  %short_tiles = scalar.constant 1552 : i32
+  %grid = scf.select %full, %all_tiles, %short_tiles : i32
+  view.store %grid, %gridv[0] : i32, view<1xi32>
   kernel.return
 }
 
@@ -22585,7 +22666,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_chunk_max") @agnes_df_chunk_ma
   %c1 = index.constant 1 : index
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c970, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
-} launch(%Pcap_a: index, %logits: buffer, %partials: buffer) {
+} launch(%Pcap_a: index, %grid_b: buffer, %logits: buffer, %partials: buffer) {
   %Pcap = index.assume %Pcap_a [range(%Pcap_a, 1, 28)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
@@ -22599,7 +22680,25 @@ kernel.def target(@agnes_df_w32) export("agnes_df_chunk_max") @agnes_df_chunk_ma
   %pv = buffer.view %partials[%o0] : buffer -> view<[%Pcap]x970x2xi32>
   %base = index.mul %ch, %c256 : index
   %vid = index.add %base, %tid : index
-  %sc = view.load %lv[%pr, %vid] : view<[%Pcap]x248320xf32> -> f32
+  %off4 = index.constant 4 : offset
+  %gv = buffer.view %grid_b[%off4] : buffer -> view<1xi32>
+  %g32 = view.load %gv[0] : view<1xi32> -> i32
+  %width = scalar.constant 3880 : i32
+  %full = scalar.cmpi eq, %g32, %width : i32
+  %prefix = index.constant 384 : index
+  %tail = index.constant 966 : index
+  %common = index.cmp ult, %ch, %prefix : index
+  %special = index.cmp uge, %ch, %tail : index
+  %in_short = scalar.ori %common, %special : i1
+  %active = scalar.ori %full, %in_short : i1
+  // Fill the partial for every skipped chunk without reading unwritten logits.
+  %sc = scf.if %active -> (f32) {
+    %logit = view.load %lv[%pr, %vid] : view<[%Pcap]x248320xf32> -> f32
+    scf.yield %logit : f32
+  } else {
+    %low = scalar.constant -3.0e38 : f32
+    scf.yield %low : f32
+  }
   %mx = kernel.workgroup.reduce<maxnumf> %sc : f32
   %won = scalar.cmpf oeq, %sc, %mx : f32
   %vid32 = index.cast %vid : index to i32
@@ -22615,7 +22714,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_chunk_max") @agnes_df_chunk_ma
   kernel.return
 }
 
-// ---- 6K. DFlash2 exact Top-16 extraction per draft step ----
+// ---- 6K. Top 16 among the projected proposal rows for each draft step ----
 kernel.def target(@agnes_df_w32) export("agnes_df_top16") @agnes_df_top16(%n_pred_b: buffer) {
   %o0 = index.constant 0 : offset
   %nv = buffer.view %n_pred_b[%o0] : buffer -> view<1xi32>
@@ -50760,7 +50859,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
   }
   kernel.launch @agnes_verify_build_preds[](%T, %S, %R_cap, %metadata, %pred_meta, %pred_row_map, %pred_nact) : [](index, index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_compact_rows[%R_cap](%T, %R_cap, %blk_in, %pred_row_map, %pred_nact, %pred_h) : [index](index, index, buffer, buffer, buffer, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_3880, %pred_nact](%c_248320, %c_2560, %R_cap, %b_false, %pred_nact, %pred_h, %lmh_c, %lmh_s, %logits) : [index, buffer](index, index, index, i1, buffer, buffer, view<635699200xi8>, view<19865600xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_3880, %pred_nact](%c_248320, %c_2560, %R_cap, %b_false, %b_false, %pred_nact, %pred_h, %lmh_c, %lmh_s, %logits) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<635699200xi8>, view<19865600xi8>, buffer)
   kernel.launch @agnes_chunk_max_248320[%R_cap](%R_cap, %pred_meta, %logits, %partials) : [index](index, buffer, buffer, buffer)
   kernel.launch @agnes_sample_spans[%R_cap](%R_cap, %pred_meta, %logits, %partials, %preds) : [index](index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_spec_accept[](%S, %R_cap, %T, %metadata, %tokens, %preds, %results, %committed) : [](index, index, index, buffer, buffer, buffer, buffer, buffer)
@@ -50833,7 +50932,7 @@ command.def public @llm_draft_warm() launch(%dflash_kv: buffer, %dflash_fc: buff
     kernel.launch @agnes_df_tile_x[%c_50, %n_warm](%T, %c_12800, %warm_taps, %n_warm, %df_xtmp) : [index, buffer](index, index, buffer, buffer, buffer)
     kernel.launch @agnes_df_warm_wmma64[%c_40, %n_warm](%c_2560, %c_12800, %T, %df_xtmp, %df_wtmp, %n_warm, %ctx_raw) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer)
   } else {
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_40, %n_warm](%c_2560, %c_12800, %T, %b_true, %n_warm, %warm_taps, %fc_c, %fc_s, %ctx_raw) : [index, buffer](index, index, index, i1, buffer, buffer, view<32768000xi8>, view<1024000xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_40, %n_warm](%c_2560, %c_12800, %T, %b_true, %b_false, %n_warm, %warm_taps, %fc_c, %fc_s, %ctx_raw) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<32768000xi8>, view<1024000xi8>, buffer)
   }
   kernel.launch @agnes_df_rmsnorm[%n_warm](%T, %ctx_raw, %hn_w, %ctx_h) : [buffer](index, buffer, view<5120xi8>, buffer)
   scf.if %df_tile {
@@ -50870,8 +50969,8 @@ command.def public @llm_draft_warm() launch(%dflash_kv: buffer, %dflash_fc: buff
     kernel.launch @agnes_df_tile_w[%c_10, %c_64](%c_1024, %c_2560, %l0_vpc, %l0_vps, %df_wtmp) : [index, index](index, index, view<2621440xi8>, view<81920xi8>, buffer)
     kernel.launch @agnes_df_warm_wmma64[%c_16, %n_warm](%c_1024, %c_2560, %T, %df_xtmp, %df_wtmp, %n_warm, %v_tmp) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer)
   } else {
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %n_warm, %ctx_h, %l0_kpc, %l0_kps, %k_tmp) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %n_warm, %ctx_h, %l0_vpc, %l0_vps, %v_tmp) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %b_false, %n_warm, %ctx_h, %l0_kpc, %l0_kps, %k_tmp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %b_false, %n_warm, %ctx_h, %l0_vpc, %l0_vps, %v_tmp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
   }
   kernel.launch @agnes_warm_kv_store[%n_warm](%T, %c_0, %warm_list, %k_tmp, %v_tmp, %l0_kn, %carry) : [buffer](index, index, buffer, buffer, buffer, view<256xi8>, buffer)
   scf.if %df_tile {
@@ -50880,8 +50979,8 @@ command.def public @llm_draft_warm() launch(%dflash_kv: buffer, %dflash_fc: buff
     kernel.launch @agnes_df_tile_w[%c_10, %c_64](%c_1024, %c_2560, %l1_vpc, %l1_vps, %df_wtmp) : [index, index](index, index, view<2621440xi8>, view<81920xi8>, buffer)
     kernel.launch @agnes_df_warm_wmma64[%c_16, %n_warm](%c_1024, %c_2560, %T, %df_xtmp, %df_wtmp, %n_warm, %v_tmp) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer)
   } else {
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %n_warm, %ctx_h, %l1_kpc, %l1_kps, %k_tmp) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %n_warm, %ctx_h, %l1_vpc, %l1_vps, %v_tmp) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %b_false, %n_warm, %ctx_h, %l1_kpc, %l1_kps, %k_tmp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %b_false, %n_warm, %ctx_h, %l1_vpc, %l1_vps, %v_tmp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
   }
   kernel.launch @agnes_warm_kv_store[%n_warm](%T, %c_1, %warm_list, %k_tmp, %v_tmp, %l1_kn, %carry) : [buffer](index, index, buffer, buffer, buffer, view<256xi8>, buffer)
   scf.if %df_tile {
@@ -50890,8 +50989,8 @@ command.def public @llm_draft_warm() launch(%dflash_kv: buffer, %dflash_fc: buff
     kernel.launch @agnes_df_tile_w[%c_10, %c_64](%c_1024, %c_2560, %l2_vpc, %l2_vps, %df_wtmp) : [index, index](index, index, view<2621440xi8>, view<81920xi8>, buffer)
     kernel.launch @agnes_df_warm_wmma64[%c_16, %n_warm](%c_1024, %c_2560, %T, %df_xtmp, %df_wtmp, %n_warm, %v_tmp) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer)
   } else {
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %n_warm, %ctx_h, %l2_kpc, %l2_kps, %k_tmp) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %n_warm, %ctx_h, %l2_vpc, %l2_vps, %v_tmp) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %b_false, %n_warm, %ctx_h, %l2_kpc, %l2_kps, %k_tmp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %b_false, %n_warm, %ctx_h, %l2_vpc, %l2_vps, %v_tmp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
   }
   kernel.launch @agnes_warm_kv_store[%n_warm](%T, %c_2, %warm_list, %k_tmp, %v_tmp, %l2_kn, %carry) : [buffer](index, index, buffer, buffer, buffer, view<256xi8>, buffer)
   scf.if %df_tile {
@@ -50900,8 +50999,8 @@ command.def public @llm_draft_warm() launch(%dflash_kv: buffer, %dflash_fc: buff
     kernel.launch @agnes_df_tile_w[%c_10, %c_64](%c_1024, %c_2560, %l3_vpc, %l3_vps, %df_wtmp) : [index, index](index, index, view<2621440xi8>, view<81920xi8>, buffer)
     kernel.launch @agnes_df_warm_wmma64[%c_16, %n_warm](%c_1024, %c_2560, %T, %df_xtmp, %df_wtmp, %n_warm, %v_tmp) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer)
   } else {
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %n_warm, %ctx_h, %l3_kpc, %l3_kps, %k_tmp) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %n_warm, %ctx_h, %l3_vpc, %l3_vps, %v_tmp) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %b_false, %n_warm, %ctx_h, %l3_kpc, %l3_kps, %k_tmp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %b_false, %n_warm, %ctx_h, %l3_vpc, %l3_vps, %v_tmp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
   }
   kernel.launch @agnes_warm_kv_store[%n_warm](%T, %c_3, %warm_list, %k_tmp, %v_tmp, %l3_kn, %carry) : [buffer](index, index, buffer, buffer, buffer, view<256xi8>, buffer)
   scf.if %df_tile {
@@ -50910,8 +51009,8 @@ command.def public @llm_draft_warm() launch(%dflash_kv: buffer, %dflash_fc: buff
     kernel.launch @agnes_df_tile_w[%c_10, %c_64](%c_1024, %c_2560, %l4_vpc, %l4_vps, %df_wtmp) : [index, index](index, index, view<2621440xi8>, view<81920xi8>, buffer)
     kernel.launch @agnes_df_warm_wmma64[%c_16, %n_warm](%c_1024, %c_2560, %T, %df_xtmp, %df_wtmp, %n_warm, %v_tmp) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer)
   } else {
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %n_warm, %ctx_h, %l4_kpc, %l4_kps, %k_tmp) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %n_warm, %ctx_h, %l4_vpc, %l4_vps, %v_tmp) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %b_false, %n_warm, %ctx_h, %l4_kpc, %l4_kps, %k_tmp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_warm](%c_1024, %c_2560, %T, %b_false, %b_false, %n_warm, %ctx_h, %l4_vpc, %l4_vps, %v_tmp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
   }
   kernel.launch @agnes_warm_kv_store[%n_warm](%T, %c_4, %warm_list, %k_tmp, %v_tmp, %l4_kn, %carry) : [buffer](index, index, buffer, buffer, buffer, view<256xi8>, buffer)
   command.return
@@ -51082,18 +51181,18 @@ command.def public @llm_draft_propose() launch(%weights: buffer, %dflash: buffer
   %d0_ups = command.parameter %dflash, "layers.0.mlp.up_proj.wsc" : view<153600xi8>
   %d0_dpq = command.parameter %dflash, "layers.0.mlp.down_proj.wq" : view<9830400xi8>
   %d0_dps = command.parameter %dflash, "layers.0.mlp.down_proj.wsc" : view<153600xi8>
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %n_df_toks, %df_x, %d0_akpc, %d0_akps, %df_kp) : [index, buffer](index, index, index, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_x, %d0_akpc, %d0_akps, %df_kp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
   kernel.launch @agnes_df_conv_in[%n_df_toks](%Bcap, %W, %df_x, %df_kp, %d0_abk, %df_conv) : [buffer](index, index, buffer, buffer, view<20480xi8>, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_10, %n_df_toks](%c_2560, %Bcap, %df_conv, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_256, %n_df_toks](%c_4096, %c_10, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d0_qpq, %d0_qps, %df_q) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<5242880xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %n_df_toks, %df_conv, %d0_kpc, %d0_kps, %df_k) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %n_df_toks, %df_conv, %d0_vpc, %d0_vps, %df_v) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_conv, %d0_kpc, %d0_kps, %df_k) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_conv, %d0_vpc, %d0_vps, %df_v) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
   kernel.launch @agnes_df_qkv_prep[%n_df_toks](%S_cap, %W, %ep_S, %metadata, %df_span_map, %df_q, %df_k, %df_v, %d0_qn, %d0_kn, %df_q_rot, %df_sk, %df_sv) : [buffer](index, index, index, buffer, buffer, buffer, buffer, buffer, view<256xi8>, view<256xi8>, buffer, buffer, buffer)
   kernel.launch @agnes_df_attn_bidir[%n_df_toks](%S_cap, %W, %ep_S, %c_0, %metadata, %df_span_map, %carry, %df_q_rot, %df_sk, %df_sv, %df_attn) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_16, %n_df_toks](%c_4096, %Bcap, %df_attn, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_160, %n_df_toks](%c_2560, %c_16, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d0_opq, %d0_ops, %df_y) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<5242880xi8>, view<81920xi8>, buffer)
   kernel.launch @agnes_df_conv_add_rms[%n_df_toks](%Bcap, %W, %b_true, %df_y, %df_kp, %d0_abk, %d0_pan, %df_h, %df_x) : [buffer](index, index, i1, buffer, buffer, view<20480xi8>, view<5120xi8>, buffer, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %n_df_toks, %df_x, %d0_mkpc, %d0_mkps, %df_kp) : [index, buffer](index, index, index, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_x, %d0_mkpc, %d0_mkps, %df_kp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
   kernel.launch @agnes_df_conv_in[%n_df_toks](%Bcap, %W, %df_x, %df_kp, %d0_mbk, %df_conv) : [buffer](index, index, buffer, buffer, view<20480xi8>, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_10, %n_df_toks](%c_2560, %Bcap, %df_conv, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_480, %n_df_toks](%c_7680, %c_10, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d0_gpq, %d0_gps, %df_mlp_g) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<9830400xi8>, view<153600xi8>, buffer)
@@ -51122,18 +51221,18 @@ command.def public @llm_draft_propose() launch(%weights: buffer, %dflash: buffer
   %d1_ups = command.parameter %dflash, "layers.1.mlp.up_proj.wsc" : view<153600xi8>
   %d1_dpq = command.parameter %dflash, "layers.1.mlp.down_proj.wq" : view<9830400xi8>
   %d1_dps = command.parameter %dflash, "layers.1.mlp.down_proj.wsc" : view<153600xi8>
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %n_df_toks, %df_x, %d1_akpc, %d1_akps, %df_kp) : [index, buffer](index, index, index, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_x, %d1_akpc, %d1_akps, %df_kp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
   kernel.launch @agnes_df_conv_in[%n_df_toks](%Bcap, %W, %df_x, %df_kp, %d1_abk, %df_conv) : [buffer](index, index, buffer, buffer, view<20480xi8>, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_10, %n_df_toks](%c_2560, %Bcap, %df_conv, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_256, %n_df_toks](%c_4096, %c_10, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d1_qpq, %d1_qps, %df_q) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<5242880xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %n_df_toks, %df_conv, %d1_kpc, %d1_kps, %df_k) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %n_df_toks, %df_conv, %d1_vpc, %d1_vps, %df_v) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_conv, %d1_kpc, %d1_kps, %df_k) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_conv, %d1_vpc, %d1_vps, %df_v) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
   kernel.launch @agnes_df_qkv_prep[%n_df_toks](%S_cap, %W, %ep_S, %metadata, %df_span_map, %df_q, %df_k, %df_v, %d1_qn, %d1_kn, %df_q_rot, %df_sk, %df_sv) : [buffer](index, index, index, buffer, buffer, buffer, buffer, buffer, view<256xi8>, view<256xi8>, buffer, buffer, buffer)
   kernel.launch @agnes_df_attn_bidir[%n_df_toks](%S_cap, %W, %ep_S, %c_1, %metadata, %df_span_map, %carry, %df_q_rot, %df_sk, %df_sv, %df_attn) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_16, %n_df_toks](%c_4096, %Bcap, %df_attn, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_160, %n_df_toks](%c_2560, %c_16, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d1_opq, %d1_ops, %df_y) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<5242880xi8>, view<81920xi8>, buffer)
   kernel.launch @agnes_df_conv_add_rms[%n_df_toks](%Bcap, %W, %b_true, %df_y, %df_kp, %d1_abk, %d1_pan, %df_h, %df_x) : [buffer](index, index, i1, buffer, buffer, view<20480xi8>, view<5120xi8>, buffer, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %n_df_toks, %df_x, %d1_mkpc, %d1_mkps, %df_kp) : [index, buffer](index, index, index, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_x, %d1_mkpc, %d1_mkps, %df_kp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
   kernel.launch @agnes_df_conv_in[%n_df_toks](%Bcap, %W, %df_x, %df_kp, %d1_mbk, %df_conv) : [buffer](index, index, buffer, buffer, view<20480xi8>, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_10, %n_df_toks](%c_2560, %Bcap, %df_conv, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_480, %n_df_toks](%c_7680, %c_10, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d1_gpq, %d1_gps, %df_mlp_g) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<9830400xi8>, view<153600xi8>, buffer)
@@ -51162,18 +51261,18 @@ command.def public @llm_draft_propose() launch(%weights: buffer, %dflash: buffer
   %d2_ups = command.parameter %dflash, "layers.2.mlp.up_proj.wsc" : view<153600xi8>
   %d2_dpq = command.parameter %dflash, "layers.2.mlp.down_proj.wq" : view<9830400xi8>
   %d2_dps = command.parameter %dflash, "layers.2.mlp.down_proj.wsc" : view<153600xi8>
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %n_df_toks, %df_x, %d2_akpc, %d2_akps, %df_kp) : [index, buffer](index, index, index, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_x, %d2_akpc, %d2_akps, %df_kp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
   kernel.launch @agnes_df_conv_in[%n_df_toks](%Bcap, %W, %df_x, %df_kp, %d2_abk, %df_conv) : [buffer](index, index, buffer, buffer, view<20480xi8>, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_10, %n_df_toks](%c_2560, %Bcap, %df_conv, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_256, %n_df_toks](%c_4096, %c_10, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d2_qpq, %d2_qps, %df_q) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<5242880xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %n_df_toks, %df_conv, %d2_kpc, %d2_kps, %df_k) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %n_df_toks, %df_conv, %d2_vpc, %d2_vps, %df_v) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_conv, %d2_kpc, %d2_kps, %df_k) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_conv, %d2_vpc, %d2_vps, %df_v) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
   kernel.launch @agnes_df_qkv_prep[%n_df_toks](%S_cap, %W, %ep_S, %metadata, %df_span_map, %df_q, %df_k, %df_v, %d2_qn, %d2_kn, %df_q_rot, %df_sk, %df_sv) : [buffer](index, index, index, buffer, buffer, buffer, buffer, buffer, view<256xi8>, view<256xi8>, buffer, buffer, buffer)
   kernel.launch @agnes_df_attn_bidir[%n_df_toks](%S_cap, %W, %ep_S, %c_2, %metadata, %df_span_map, %carry, %df_q_rot, %df_sk, %df_sv, %df_attn) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_16, %n_df_toks](%c_4096, %Bcap, %df_attn, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_160, %n_df_toks](%c_2560, %c_16, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d2_opq, %d2_ops, %df_y) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<5242880xi8>, view<81920xi8>, buffer)
   kernel.launch @agnes_df_conv_add_rms[%n_df_toks](%Bcap, %W, %b_true, %df_y, %df_kp, %d2_abk, %d2_pan, %df_h, %df_x) : [buffer](index, index, i1, buffer, buffer, view<20480xi8>, view<5120xi8>, buffer, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %n_df_toks, %df_x, %d2_mkpc, %d2_mkps, %df_kp) : [index, buffer](index, index, index, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_x, %d2_mkpc, %d2_mkps, %df_kp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
   kernel.launch @agnes_df_conv_in[%n_df_toks](%Bcap, %W, %df_x, %df_kp, %d2_mbk, %df_conv) : [buffer](index, index, buffer, buffer, view<20480xi8>, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_10, %n_df_toks](%c_2560, %Bcap, %df_conv, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_480, %n_df_toks](%c_7680, %c_10, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d2_gpq, %d2_gps, %df_mlp_g) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<9830400xi8>, view<153600xi8>, buffer)
@@ -51202,18 +51301,18 @@ command.def public @llm_draft_propose() launch(%weights: buffer, %dflash: buffer
   %d3_ups = command.parameter %dflash, "layers.3.mlp.up_proj.wsc" : view<153600xi8>
   %d3_dpq = command.parameter %dflash, "layers.3.mlp.down_proj.wq" : view<9830400xi8>
   %d3_dps = command.parameter %dflash, "layers.3.mlp.down_proj.wsc" : view<153600xi8>
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %n_df_toks, %df_x, %d3_akpc, %d3_akps, %df_kp) : [index, buffer](index, index, index, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_x, %d3_akpc, %d3_akps, %df_kp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
   kernel.launch @agnes_df_conv_in[%n_df_toks](%Bcap, %W, %df_x, %df_kp, %d3_abk, %df_conv) : [buffer](index, index, buffer, buffer, view<20480xi8>, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_10, %n_df_toks](%c_2560, %Bcap, %df_conv, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_256, %n_df_toks](%c_4096, %c_10, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d3_qpq, %d3_qps, %df_q) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<5242880xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %n_df_toks, %df_conv, %d3_kpc, %d3_kps, %df_k) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %n_df_toks, %df_conv, %d3_vpc, %d3_vps, %df_v) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_conv, %d3_kpc, %d3_kps, %df_k) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_conv, %d3_vpc, %d3_vps, %df_v) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
   kernel.launch @agnes_df_qkv_prep[%n_df_toks](%S_cap, %W, %ep_S, %metadata, %df_span_map, %df_q, %df_k, %df_v, %d3_qn, %d3_kn, %df_q_rot, %df_sk, %df_sv) : [buffer](index, index, index, buffer, buffer, buffer, buffer, buffer, view<256xi8>, view<256xi8>, buffer, buffer, buffer)
   kernel.launch @agnes_df_attn_bidir[%n_df_toks](%S_cap, %W, %ep_S, %c_3, %metadata, %df_span_map, %carry, %df_q_rot, %df_sk, %df_sv, %df_attn) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_16, %n_df_toks](%c_4096, %Bcap, %df_attn, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_160, %n_df_toks](%c_2560, %c_16, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d3_opq, %d3_ops, %df_y) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<5242880xi8>, view<81920xi8>, buffer)
   kernel.launch @agnes_df_conv_add_rms[%n_df_toks](%Bcap, %W, %b_true, %df_y, %df_kp, %d3_abk, %d3_pan, %df_h, %df_x) : [buffer](index, index, i1, buffer, buffer, view<20480xi8>, view<5120xi8>, buffer, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %n_df_toks, %df_x, %d3_mkpc, %d3_mkps, %df_kp) : [index, buffer](index, index, index, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_x, %d3_mkpc, %d3_mkps, %df_kp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
   kernel.launch @agnes_df_conv_in[%n_df_toks](%Bcap, %W, %df_x, %df_kp, %d3_mbk, %df_conv) : [buffer](index, index, buffer, buffer, view<20480xi8>, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_10, %n_df_toks](%c_2560, %Bcap, %df_conv, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_480, %n_df_toks](%c_7680, %c_10, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d3_gpq, %d3_gps, %df_mlp_g) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<9830400xi8>, view<153600xi8>, buffer)
@@ -51242,18 +51341,18 @@ command.def public @llm_draft_propose() launch(%weights: buffer, %dflash: buffer
   %d4_ups = command.parameter %dflash, "layers.4.mlp.up_proj.wsc" : view<153600xi8>
   %d4_dpq = command.parameter %dflash, "layers.4.mlp.down_proj.wq" : view<9830400xi8>
   %d4_dps = command.parameter %dflash, "layers.4.mlp.down_proj.wsc" : view<153600xi8>
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %n_df_toks, %df_x, %d4_akpc, %d4_akps, %df_kp) : [index, buffer](index, index, index, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_x, %d4_akpc, %d4_akps, %df_kp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
   kernel.launch @agnes_df_conv_in[%n_df_toks](%Bcap, %W, %df_x, %df_kp, %d4_abk, %df_conv) : [buffer](index, index, buffer, buffer, view<20480xi8>, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_10, %n_df_toks](%c_2560, %Bcap, %df_conv, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_256, %n_df_toks](%c_4096, %c_10, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d4_qpq, %d4_qps, %df_q) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<5242880xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %n_df_toks, %df_conv, %d4_kpc, %d4_kps, %df_k) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %n_df_toks, %df_conv, %d4_vpc, %d4_vps, %df_v) : [index, buffer](index, index, index, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_conv, %d4_kpc, %d4_kps, %df_k) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_16, %n_df_toks](%c_1024, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_conv, %d4_vpc, %d4_vps, %df_v) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<2621440xi8>, view<81920xi8>, buffer)
   kernel.launch @agnes_df_qkv_prep[%n_df_toks](%S_cap, %W, %ep_S, %metadata, %df_span_map, %df_q, %df_k, %df_v, %d4_qn, %d4_kn, %df_q_rot, %df_sk, %df_sv) : [buffer](index, index, index, buffer, buffer, buffer, buffer, buffer, view<256xi8>, view<256xi8>, buffer, buffer, buffer)
   kernel.launch @agnes_df_attn_bidir[%n_df_toks](%S_cap, %W, %ep_S, %c_4, %metadata, %df_span_map, %carry, %df_q_rot, %df_sk, %df_sv, %df_attn) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_16, %n_df_toks](%c_4096, %Bcap, %df_attn, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_160, %n_df_toks](%c_2560, %c_16, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d4_opq, %d4_ops, %df_y) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<5242880xi8>, view<81920xi8>, buffer)
   kernel.launch @agnes_df_conv_add_rms[%n_df_toks](%Bcap, %W, %b_true, %df_y, %df_kp, %d4_abk, %d4_pan, %df_h, %df_x) : [buffer](index, index, i1, buffer, buffer, view<20480xi8>, view<5120xi8>, buffer, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %n_df_toks, %df_x, %d4_mkpc, %d4_mkps, %df_kp) : [index, buffer](index, index, index, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_10, %n_df_toks](%c_640, %c_2560, %Bcap, %b_false, %b_false, %n_df_toks, %df_x, %d4_mkpc, %d4_mkps, %df_kp) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<1638400xi8>, view<51200xi8>, buffer)
   kernel.launch @agnes_df_conv_in[%n_df_toks](%Bcap, %W, %df_x, %df_kp, %d4_mbk, %df_conv) : [buffer](index, index, buffer, buffer, view<20480xi8>, buffer)
   kernel.launch @agnes_df_wht128_quant_g256[%c_10, %n_df_toks](%c_2560, %Bcap, %df_conv, %df_xqh, %df_xql, %df_xsc) : [index, buffer](index, index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_w4_gemm_t8[%c_480, %n_df_toks](%c_7680, %c_10, %Bcap, %n_df_toks, %df_xqh, %df_xql, %df_xsc, %d4_gpq, %d4_gps, %df_mlp_g) : [index, buffer](index, index, index, buffer, buffer, buffer, buffer, view<9830400xi8>, view<153600xi8>, buffer)
@@ -51268,9 +51367,10 @@ command.def public @llm_draft_propose() launch(%weights: buffer, %dflash: buffer
   %sel_pr = command.parameter %dflash, "candidate_selector.predecessor_codebook" : view<127139840xi8>
   %sel_su = command.parameter %dflash, "candidate_selector.successor_codebook" : view<127139840xi8>
   kernel.launch @agnes_df_final_norm[%n_df_pred](%Bcap, %Pcap, %W, %df_h, %df_fn, %df_final) : [buffer](index, index, index, buffer, view<5120xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_3880, %n_df_pred](%c_248320, %c_2560, %Pcap, %b_false, %n_df_pred, %df_final, %lmh_c, %lmh_s, %df_logits) : [index, buffer](index, index, index, i1, buffer, buffer, view<635699200xi8>, view<19865600xi8>, buffer)
-  kernel.launch @agnes_df_fp8_wmma_t16[%c_4, %n_df_pred](%c_256, %c_2560, %Pcap, %b_false, %n_df_pred, %df_final, %sel_hpc, %sel_hps, %df_sel_q) : [index, buffer](index, index, index, i1, buffer, buffer, view<655360xi8>, view<20480xi8>, buffer)
-  kernel.launch @agnes_df_chunk_max[%n_df_pred](%Pcap, %df_logits, %df_partials) : [buffer](index, buffer, buffer)
+  %draft_indirect = index.constant 0 : index
+  kernel.launch @agnes_df_fp8_wmma_t16[%draft_indirect, %n_df_pred](%c_248320, %c_2560, %Pcap, %b_false, %b_true, %n_df_pred, %df_final, %lmh_c, %lmh_s, %df_logits) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<635699200xi8>, view<19865600xi8>, buffer)
+  kernel.launch @agnes_df_fp8_wmma_t16[%c_4, %n_df_pred](%c_256, %c_2560, %Pcap, %b_false, %b_false, %n_df_pred, %df_final, %sel_hpc, %sel_hps, %df_sel_q) : [index, buffer](index, index, index, i1, i1, buffer, buffer, view<655360xi8>, view<20480xi8>, buffer)
+  kernel.launch @agnes_df_chunk_max[%n_df_pred](%Pcap, %n_df_pred, %df_logits, %df_partials) : [buffer](index, buffer, buffer, buffer)
   kernel.launch @agnes_df_top16[%n_df_pred](%Pcap, %df_logits, %df_partials, %df_top_ids, %df_top_sc) : [buffer](index, buffer, buffer, buffer, buffer)
   kernel.launch @agnes_df_selector_commit[%n_df_spans](%S_cap, %Pcap, %W, %ep_S, %ep_T, %metadata, %tokens, %df_span_map, %df_top_ids, %df_top_sc, %df_sel_q, %sel_pr, %sel_su) : [buffer](index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<127139840xi8>, view<127139840xi8>)
   command.return
