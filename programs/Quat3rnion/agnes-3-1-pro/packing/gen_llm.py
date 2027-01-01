@@ -1215,6 +1215,21 @@ def draft_selector(dyluhn: bool) -> dict[str, str]:
     %kept_final = scf.select %limit, %narrow, %kept_raw : i32""")
 
 
+def kernel_source(kdir: Path, name: str, dyluhn: bool) -> str:
+    if name == "agnes_dflash.loom":
+        args = draft_selector(dyluhn)
+    elif name in ("agnes_fp8_blk64.loom", "agnes_w4_n16k16.loom"):
+        # Schedule neighboring time tiles together so both can reuse the
+        # same weights. The grid and workgroup coordinates must change together.
+        rows = "%M_wg" if name == "agnes_fp8_blk64.loom" else "%M_t16"
+        args = dict(verify_grid=f"%ny, {rows}" if dyluhn else f"{rows}, %ny",
+                    row_axis="y" if dyluhn else "x", time_axis="x" if dyluhn else "y",
+                    grid_label="ceil(%n_act_tok / 4), M / 16" if dyluhn else "M / 16, ceil(%n_act_tok / 4)")
+    else:
+        return (kdir / name).read_text(encoding="utf-8")
+    return Template((kdir / (name + ".in")).read_text(encoding="utf-8")).substitute(args)
+
+
 def generate(dflash_fmt: str = "bf16", *, dyluhn: bool = False) -> str:
     if dyluhn and dflash_fmt != "w4":
         raise ValueError("The Dyluhn recipe requires --dflash-format w4")
@@ -1231,11 +1246,7 @@ def generate(dflash_fmt: str = "bf16", *, dyluhn: bool = False) -> str:
     kdir = Path(__file__).resolve().parent / "kernels"
     for kname in ("agnes_arch.loom", "agnes_qsa_prefill.loom", "agnes_qsa_stridekv.loom", "agnes_gdn_prefill.loom", "agnes_fp8_blk64.loom", "agnes_fp8_mhc_prefill.loom", "agnes_w4_n16k16.loom", "agnes_moe_prefill.loom", "agnes_sample.loom", "agnes_spec.loom", "agnes_dflash.loom"):
         lines.append(f"// ==================== {kname} ====================")
-        if kname == "agnes_dflash.loom":
-            source = (kdir / (kname + ".in")).read_text(encoding="utf-8")
-            lines.append(Template(source).substitute(draft_selector(dyluhn)).rstrip())
-        else:
-            lines.append((kdir / kname).read_text(encoding="utf-8").rstrip())
+        lines.append(kernel_source(kdir, kname, dyluhn).rstrip())
         lines.append("")
 
     lines.append("// Kernel wrappers around vendored kernel-kit templates")

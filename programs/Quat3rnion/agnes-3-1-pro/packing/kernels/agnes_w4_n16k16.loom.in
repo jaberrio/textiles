@@ -1059,7 +1059,7 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_gemm_t4") @agnes_w4_gemm_t4(%M
 }
 
 // 3c) Dynamic-gated 4-token W4-N16K16 W4A8 GEMM for verify (skips pruned low-confidence draft tokens!).
-//     Launch: workgroups = (M / 16, ceil(%n_act_tok / 4), 1), workgroup_size = (32, 1, 1).
+//     Launch: workgroups = ($grid_label, 1), workgroup_size = (32, 1, 1).
 kernel.def target(@agnes_w4_w32) export("agnes_w4_gemm_t4_dyn") @agnes_w4_gemm_t4_dyn(%M_t16: index, %n_act_b: buffer) {
   %o0 = index.constant 0 : offset
   %nv = buffer.view %n_act_b[%o0] : buffer -> view<1xi32>
@@ -1072,7 +1072,7 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_gemm_t4_dyn") @agnes_w4_gemm_t
   %ny = index.cast %nt_b : i32 to index
   %c1 = index.constant 1 : index
   %th = index.constant 32 : index
-  kernel.launch.config workgroups(%M_t16, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
+  kernel.launch.config workgroups($verify_grid, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%M_a: index, %T_a: index, %act_toks_b: buffer, %n_act_b: buffer, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer, %wq_b: buffer, %wsc_b: buffer, %out_b: buffer) {
   %act_toks, %n_act_buf, %xqh, %xql, %xsc, %wq, %wsc, %out = buffer.assume.noalias %act_toks_b, %n_act_b, %xqh_b, %xql_b, %xsc_b, %wq_b, %wsc_b, %out_b : buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
@@ -1097,8 +1097,8 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_gemm_t4_dyn") @agnes_w4_gemm_t
   %Na = index.min %Na_r, %T : index
   %nam1 = index.sub %Na, %c1 : index
 
-  %tile_r = kernel.workgroup.id<x> : index
-  %tb_r = kernel.workgroup.id<y> : index
+  %tile_r = kernel.workgroup.id<$row_axis> : index
+  %tb_r = kernel.workgroup.id<$time_axis> : index
   %tile = index.assume %tile_r [lt(%tile_r, %n16)] : index
   %s0_r = index.mul %tb_r, %c4 : index
   %s1_r = index.add %s0_r, %c1 : index
