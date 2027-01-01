@@ -893,7 +893,8 @@ kernel.def target(@t3d_wave32) @sparse_subdiv_scan1() {
   kernel.return
 }
 
-// Pass 2 (1 thread): exclusive prefix sum of wg_counts[0..1023] -> wg_offsets[0..1023], stores N_next to meta[next_slot]
+// Pass 2 (1 thread): exclusive prefix sum of wg_counts[0..1023] -> wg_offsets[0..1023], stores N_next to meta[next_slot].
+// If N_next is above next_cap, stores the cap there and the full count in meta[16], so that the packer can report it.
 kernel.def target(@t3d_wave32) @sparse_subdiv_scan2() {
   %c1 = index.constant 1 : index
   kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
@@ -917,6 +918,10 @@ kernel.def target(@t3d_wave32) @sparse_subdiv_scan2() {
   %in_c = scalar.cmpi sle, %tot, %cap32 : i32
   %clamped = scf.select %in_c, %tot, %cap32 : i32
   view.store %clamped, %mv[%ns] : i32, view<32xi32>
+  %over = scalar.cmpi sgt, %tot, %cap32 : i32
+  scf.if %over {
+    view.store %tot, %mv[16] : i32, view<32xi32>
+  }
   kernel.return
 }
 
