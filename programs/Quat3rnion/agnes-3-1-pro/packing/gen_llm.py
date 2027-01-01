@@ -273,7 +273,8 @@ def emit_mhc4_pre(lines, prefix: str, has_inject: bool, tag: str, is_verify_dyn:
         emit_bf16_lin(lines, f"{prefix}.inject", 4, 10240, "%hc_norm", "%hc_inj", "%T", f"{tag}_inj")
 
 
-def emit_target_body(lines, is_verify: bool):
+def emit_target_body(lines, is_verify: bool, *, dyluhn: bool = False):
+    up_suffix, down_suffix = ("_up", "_down") if dyluhn else ("", "")
     """Emit shared 56-layer target trunk for @llm_advance (is_verify=False) or @llm_verify (is_verify=True)."""
     lines.append("  %T = config.get @llm.tokens : index")
     lines.append("  %S = config.get @llm.spans : index")
@@ -721,7 +722,7 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  } else {")
         lines.append("    kernel.launch @agnes_wht128_quant_g256[%c_10, %T](%c_2560, %T, %T, %b_true, %b_false, %blk_in, %w4_xqh, %w4_xql, %w4_xsc) : [index, index](index, index, index, i1, i1, buffer, buffer, buffer, buffer)")
         if is_verify:
-            lines.append(f"    kernel.launch @agnes_moe_w4_gemv_dyn[%c_80, %n_act_pairs](%T, %P, %c_1280, %c_10, %c_16, %T, %b_false, %act_tok_ids, %route_ids, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_guc, %{lp}_gus, %moe_gu) : [index, buffer](index, index, index, index, index, index, i1, buffer, buffer, buffer, buffer, buffer, view<838860800xi8>, view<13107200xi8>, buffer)")
+            lines.append(f"    kernel.launch @agnes_moe_w4_gemv_dyn{up_suffix}[%c_80, %n_act_pairs](%T, %P, %c_1280, %c_10, %c_16, %T, %b_false, %act_tok_ids, %route_ids, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_guc, %{lp}_gus, %moe_gu) : [index, buffer](index, index, index, index, index, index, i1, buffer, buffer, buffer, buffer, buffer, view<838860800xi8>, view<13107200xi8>, buffer)")
         else:
             lines.append(f"    kernel.launch @agnes_moe_w4_gemv[%c_80, %P](%P, %c_1280, %c_10, %c_16, %T, %b_false, %b_true, %route_ids, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_guc, %{lp}_gus, %moe_gu) : [index, index](index, index, index, index, index, i1, i1, buffer, buffer, buffer, buffer, view<838860800xi8>, view<13107200xi8>, buffer)")
         lines.append("    scf.if %use_t4 {")
@@ -746,7 +747,7 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  } else {")
         if is_verify:
             lines.append("    kernel.launch @agnes_swiglu_wht128_quant_g128_dyn[%n_act_pairs](%T, %P, %act_tok_ids, %moe_gu, %w4_xqh, %w4_xql, %w4_xsc) : [buffer](index, index, buffer, buffer, buffer, buffer, buffer)")
-            lines.append(f"    kernel.launch @agnes_moe_w4_gemv_dyn[%c_160, %n_act_pairs](%T, %P, %c_2560, %c_5, %c_8, %P, %b_true, %act_tok_ids, %route_ids, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_dnc, %{lp}_dns, %moe_dn) : [index, buffer](index, index, index, index, index, index, i1, buffer, buffer, buffer, buffer, buffer, view<419430400xi8>, view<13107200xi8>, buffer)")
+            lines.append(f"    kernel.launch @agnes_moe_w4_gemv_dyn{down_suffix}[%c_160, %n_act_pairs](%T, %P, %c_2560, %c_5, %c_8, %P, %b_true, %act_tok_ids, %route_ids, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_dnc, %{lp}_dns, %moe_dn) : [index, buffer](index, index, index, index, index, index, i1, buffer, buffer, buffer, buffer, buffer, view<419430400xi8>, view<13107200xi8>, buffer)")
         else:
             lines.append("    kernel.launch @agnes_swiglu_wht128_quant_g128[%P](%P, %moe_gu, %w4_xqh, %w4_xql, %w4_xsc) : [index](index, buffer, buffer, buffer, buffer)")
             lines.append(f"    kernel.launch @agnes_moe_w4_gemv[%c_160, %P](%P, %c_2560, %c_5, %c_8, %P, %b_true, %b_true, %route_ids, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_dnc, %{lp}_dns, %moe_dn) : [index, index](index, index, index, index, index, i1, i1, buffer, buffer, buffer, buffer, view<419430400xi8>, view<13107200xi8>, buffer)")
@@ -1215,6 +1216,54 @@ def draft_selector(dyluhn: bool) -> dict[str, str]:
     %kept_final = scf.select %limit, %narrow, %kept_raw : i32""")
 
 
+def moe_verify(kdir: Path, dyluhn: bool) -> str:
+    """Share the active-token indexing, dot products and reduction across both grids."""
+    kernel = Template((kdir / "agnes_moe_verify.loom.in").read_text(encoding="utf-8").rstrip())
+    dot = Template((kdir / "agnes_moe_verify_dot.loom.in").read_text(encoding="utf-8").rstrip())
+    if not dyluhn:
+        return kernel.substitute(
+            suffix="", stride=16, threads=32, pair_grid="", grid="%M_t16",
+            rows="index.assume %M_a [range(%M_a, 64, 4096), multiple_of(%M_a, 64)]",
+            groups="index.assume %nkg_a [range(%nkg_a, 1, 32)]",
+            steps="index.assume %ksteps_a [range(%ksteps_a, 8, 16), multiple_of(%ksteps_a, 8)]",
+            half_steps="index.div %ksteps, %c2", lane="kernel.workitem.id<x>",
+            input_row="scf.select %x_per_pair, %p, %tok_i",
+            tile_coords="""\
+  %tile_r = kernel.workgroup.id<x> : index
+  %pa_r = kernel.workgroup.id<y> : index""",
+            dot=f"""\
+    %ih_v, %il_v = scf.if %is_g256 -> (vector<1xi32>, vector<1xi32>) {{
+{dot.substitute(steps=8, values="%a8h, %a8l")}
+      scf.yield %a8h, %a8l : vector<1xi32>, vector<1xi32>
+    }} else {{
+{dot.substitute(steps=4, values="%a4h, %a4l")}
+      scf.yield %a4h, %a4l : vector<1xi32>, vector<1xi32>
+    }}""")
+
+    # Each wave still owns a 16-column tile. Both Agnes projections are
+    # multiples of 32, so neither paired grid needs a partially active wave.
+    def paired(suffix, rows, groups, steps, xrow):
+        return kernel.substitute(
+            suffix=suffix, stride=32, threads=64, grid="%grid",
+            rows=f"index.constant {rows}", groups=f"index.constant {groups}",
+            steps=f"index.constant {steps}", half_steps=f"index.constant {steps // 2}",
+            lane="index.rem %th64, %c32", input_row=f"index.add {xrow}, %c0",
+            pair_grid="""\
+  %wave_cnt = index.constant 2 : index
+  %grid = index.div %M_t16, %wave_cnt : index
+""",
+            tile_coords="""\
+  %tile_pair = kernel.workgroup.id<x> : index
+  %pa_r = kernel.workgroup.id<y> : index
+  %th64 = kernel.workitem.id<x> : index
+  %c32 = index.constant 32 : index
+  %wave = index.div %th64, %c32 : index
+  %tile_r = index.madd %tile_pair, %c2, %wave : index""",
+            dot=dot.substitute(steps=steps // 2, values="%ih_v, %il_v"))
+
+    return paired("_up", 1280, 10, 16, "%tok_i") + "\n\n" + paired("_down", 2560, 5, 8, "%p")
+
+
 def kernel_source(kdir: Path, name: str, dyluhn: bool) -> str:
     if name == "agnes_dflash.loom":
         args = draft_selector(dyluhn)
@@ -1225,6 +1274,8 @@ def kernel_source(kdir: Path, name: str, dyluhn: bool) -> str:
         args = dict(verify_grid=f"%ny, {rows}" if dyluhn else f"{rows}, %ny",
                     row_axis="y" if dyluhn else "x", time_axis="x" if dyluhn else "y",
                     grid_label="ceil(%n_act_tok / 4), M / 16" if dyluhn else "M / 16, ceil(%n_act_tok / 4)")
+        if name == "agnes_w4_n16k16.loom":
+            args["moe_verify"] = moe_verify(kdir, dyluhn)
     else:
         return (kdir / name).read_text(encoding="utf-8")
     return Template((kdir / (name + ".in")).read_text(encoding="utf-8")).substitute(args)
@@ -1371,7 +1422,7 @@ def generate(dflash_fmt: str = "bf16", *, dyluhn: bool = False) -> str:
 
     # 2. @llm_verify
     lines.append("command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %metadata: buffer, %origins: buffer, %arena: buffer, %tokens: buffer, %committed: buffer, %results: buffer) {")
-    emit_target_body(lines, is_verify=True)
+    emit_target_body(lines, is_verify=True, dyluhn=dyluhn)
     lines.append("  command.return")
     lines.append("}")
     lines.append("")
