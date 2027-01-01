@@ -1,0 +1,223 @@
+{
+  "target": {
+    "rows": {
+      "2": {
+        "base": {
+          "n": 3,
+          "tokens": 6980,
+          "min_tps": 659.159257788958,
+          "max_tps": 666.719204711064,
+          "rate": 662.7742133354346,
+          "ttft": 3.5171140700016017,
+          "min_tokens": 2308,
+          "max_tokens": 2337,
+          "disk_mb": 22.669994666666668
+        },
+        "head": {
+          "n": 3,
+          "tokens": 6980,
+          "min_tps": 962.6657066098112,
+          "max_tps": 1015.1357390818569,
+          "rate": 992.7184528155805,
+          "ttft": 2.3509180346639673,
+          "min_tokens": 2308,
+          "max_tokens": 2337,
+          "disk_mb": 39.18370133333333
+        },
+        "delta_pct": 49.782298834423536,
+        "time_saved_s": 1.1661960353376344,
+        "verdict": "faster"
+      },
+      "8": {
+        "base": {
+          "n": 3,
+          "tokens": 25219,
+          "min_tps": 992.8951748416664,
+          "max_tps": 1004.0290768913397,
+          "rate": 999.6658795472182,
+          "ttft": 8.420454307003334,
+          "min_tokens": 8332,
+          "max_tokens": 8444,
+          "disk_mb": 82.0224
+        },
+        "head": {
+          "n": 3,
+          "tokens": 25219,
+          "min_tps": 984.5894953255893,
+          "max_tps": 1026.7858174403277,
+          "rate": 1009.4752738000036,
+          "ttft": 8.33876401632248,
+          "min_tokens": 8332,
+          "max_tokens": 8444,
+          "disk_mb": 99.88642133333333
+        },
+        "delta_pct": 0.9812672867486993,
+        "time_saved_s": 0.08169029068085365,
+        "verdict": "noise"
+      },
+      "16": {
+        "base": {
+          "n": 3,
+          "tokens": 49681,
+          "min_tps": 1010.4491932562429,
+          "max_tps": 1013.6950390001662,
+          "rate": 1012.0878091547204,
+          "ttft": 16.37920217999878,
+          "min_tokens": 16519,
+          "max_tokens": 16588,
+          "disk_mb": 143.94299733333332
+        },
+        "head": {
+          "n": 3,
+          "tokens": 49681,
+          "min_tps": 1013.2850820132783,
+          "max_tps": 1022.8318791317075,
+          "rate": 1017.6049069526781,
+          "ttft": 16.290918962001644,
+          "min_tokens": 16519,
+          "max_tokens": 16588,
+          "disk_mb": 274.7651413333333
+        },
+        "delta_pct": 0.5451204676168775,
+        "time_saved_s": 0.08828321799713734,
+        "verdict": "noise"
+      },
+      "32": {
+        "base": {
+          "n": 3,
+          "tokens": 98960,
+          "min_tps": 1011.9755612125573,
+          "max_tps": 1023.5279649892598,
+          "rate": 1019.094290659141,
+          "ttft": 32.41112412967292,
+          "min_tokens": 32945,
+          "max_tokens": 33009,
+          "disk_mb": 540.0917333333333
+        },
+        "head": {
+          "n": 3,
+          "tokens": 98960,
+          "min_tps": 1754.4493090095136,
+          "max_tps": 1795.8736041457337,
+          "rate": 1779.3159199149611,
+          "ttft": 18.58036155567,
+          "min_tokens": 32945,
+          "max_tokens": 33009,
+          "disk_mb": 531.4819413333333
+        },
+        "delta_pct": 74.5977713960222,
+        "time_saved_s": 13.830762574002922,
+        "verdict": "faster"
+      },
+      "64": {
+        "base": {
+          "n": 1,
+          "tokens": 65330,
+          "min_tps": 1021.051302115483,
+          "max_tps": 1021.051302115483,
+          "rate": 1021.051302115483,
+          "ttft": 64.02388197300024,
+          "min_tokens": 65330,
+          "max_tokens": 65330,
+          "disk_mb": 458.48576
+        },
+        "head": {
+          "n": 1,
+          "tokens": 65330,
+          "min_tps": 1757.091901823506,
+          "max_tps": 1757.091901823506,
+          "rate": 1757.091901823506,
+          "ttft": 37.21795202899375,
+          "min_tokens": 65330,
+          "max_tokens": 65330,
+          "disk_mb": 470.052864
+        },
+        "delta_pct": 72.0865443472864,
+        "time_saved_s": 26.805929944006493,
+        "verdict": "single pair"
+      }
+    },
+    "mismatch": [
+      "greedy",
+      "needle:208"
+    ],
+    "repeat_stock_mismatch": [
+      "needle:208"
+    ],
+    "peaks_gib": [
+      70.17637634277344,
+      100.44070434570312
+    ],
+    "through_32k_gib": [
+      69.29950714111328,
+      84.13552474975586
+    ]
+  },
+  "control": {
+    "cases": 13,
+    "positions": 169
+  },
+  "smoke": {
+    "C2 slot-0": {
+      "match": true,
+      "tokens": 3579,
+      "base_cached": 0,
+      "head_cached": 0
+    },
+    "C2 slot-1": {
+      "match": true,
+      "tokens": 573,
+      "base_cached": 0,
+      "head_cached": 0
+    },
+    "C4 slot-0": {
+      "match": true,
+      "tokens": 3579,
+      "base_cached": 0,
+      "head_cached": 0
+    },
+    "C4 slot-1": {
+      "match": true,
+      "tokens": 573,
+      "base_cached": 0,
+      "head_cached": 0
+    },
+    "C4 slot-2": {
+      "match": true,
+      "tokens": 582,
+      "base_cached": 0,
+      "head_cached": 0
+    },
+    "C4 slot-3": {
+      "match": true,
+      "tokens": 591,
+      "base_cached": 0,
+      "head_cached": 0
+    },
+    "C4 vision-long": {
+      "match": true,
+      "tokens": 3919,
+      "base_cached": 0,
+      "head_cached": 0
+    },
+    "C4 vision-reuse": {
+      "match": true,
+      "tokens": 3922,
+      "base_cached": 440,
+      "head_cached": 440
+    },
+    "C4 prefix-cold": {
+      "match": true,
+      "tokens": 7540,
+      "base_cached": 0,
+      "head_cached": 0
+    },
+    "C4 prefix-reuse": {
+      "match": true,
+      "tokens": 7538,
+      "base_cached": 0,
+      "head_cached": 0
+    }
+  },
+  "files": 34
+}
