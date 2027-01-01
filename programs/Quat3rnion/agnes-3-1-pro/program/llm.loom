@@ -8191,6 +8191,22 @@ kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemm_t4") @agnes_fp8_b
   kernel.return
 }
 
+// E4M3 magnitudes decode to binary16 values at 1/256 scale. Sign
+// extension supplies bit 8, which becomes the half sign bit after the
+// shift. Restore the power of two in FP32 before the original dot product.
+func.def inline @agnes_decode_fp8x4(%b4: vector<4xi8>) -> (vector<4xf32>) {
+  %u = vector.extsi %b4 : vector<4xi8> to vector<4xi16>
+  %mask = vector.splati 383 : vector<4xi16>
+  %mag = vector.andi %u, %mask : vector<4xi16>
+  %seven = vector.splati 7 : vector<4xi16>
+  %bits = vector.shli %mag, %seven : vector<4xi16>
+  %h = vector.bitcast %bits : vector<4xi16> to vector<4xf16>
+  %v = vector.extf %h : vector<4xf16> to vector<4xf32>
+  %factor = vector.splatf 256.0 : vector<4xf32>
+  %out = vector.mulf %v, %factor : vector<4xf32>
+  func.return %out : vector<4xf32>
+}
+
 // 7) Dynamic-gated 4-token FP8-blk64 exact-FP32 GEMM for verify (skips pruned low-confidence drafts!).
 //    Launch: expand the shared M/4 argument to one wave per output row.
 kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemm_t4_dyn") @agnes_fp8_blk64_gemm_t4_dyn(%M_div4: index, %n_act_b: buffer) {
@@ -8289,10 +8305,10 @@ kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemm_t4_dyn") @agnes_f
       %b1 = vector.slice %c16[4] : vector<16xi8> -> vector<4xi8>
       %b2 = vector.slice %c16[8] : vector<16xi8> -> vector<4xi8>
       %b3 = vector.slice %c16[12] : vector<16xi8> -> vector<4xi8>
-      %w0 = func.call @agnes_e4m3_unpack4_f32(%b0) : (vector<4xi8>) -> (vector<4xf32>)
-      %w1 = func.call @agnes_e4m3_unpack4_f32(%b1) : (vector<4xi8>) -> (vector<4xf32>)
-      %w2 = func.call @agnes_e4m3_unpack4_f32(%b2) : (vector<4xi8>) -> (vector<4xf32>)
-      %w3 = func.call @agnes_e4m3_unpack4_f32(%b3) : (vector<4xi8>) -> (vector<4xf32>)
+      %w0 = func.call @agnes_decode_fp8x4(%b0) : (vector<4xi8>) -> (vector<4xf32>)
+      %w1 = func.call @agnes_decode_fp8x4(%b1) : (vector<4xi8>) -> (vector<4xf32>)
+      %w2 = func.call @agnes_decode_fp8x4(%b2) : (vector<4xi8>) -> (vector<4xf32>)
+      %w3 = func.call @agnes_decode_fp8x4(%b3) : (vector<4xi8>) -> (vector<4xf32>)
 
       %x00 = vector.load %xv[%t0, %bb, %lane_c, 0, 0] : view<[%T]x[%kb]x4x4x4xf32> -> vector<4xf32>
       %x01 = vector.load %xv[%t0, %bb, %lane_c, 1, 0] : view<[%T]x[%kb]x4x4x4xf32> -> vector<4xf32>
