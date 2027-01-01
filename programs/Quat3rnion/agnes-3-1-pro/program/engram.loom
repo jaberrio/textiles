@@ -614,3 +614,222 @@ command.def public @agnes_edge_restore() launch(%metadata: buffer, %tokens: buff
   kernel.launch @agnes_edge_restore_kernel[](%metadata, %tokens, %saved) : [](buffer, buffer, buffer)
   command.return
 }
+
+kernel.def export("agnes_pipe_head_kernel") @agnes_pipe_head_kernel() {
+  %one = index.constant 1 : index
+  %grid = index.constant 1 : index
+  %th = index.constant 1 : index
+  kernel.launch.config workgroups(%grid, %one, %one) workgroup_size(%th, %one, %one) : index
+} launch(%meta: buffer, %ids: buffer, %aux: buffer, %res: buffer) {
+  %o = index.constant 0 : offset
+  %m = buffer.view %meta[%o] : buffer -> view<13xi32>
+  %length = scalar.constant 2048 : i32
+  view.store %length, %m[3] : i32, view<13xi32>
+  view.store %length, %m[4] : i32, view<13xi32>
+  kernel.return
+}
+command.def public @agnes_pipe_head() launch(%meta: buffer, %ids: buffer, %aux: buffer, %arena: buffer, %res: buffer) {
+  kernel.launch @agnes_pipe_head_kernel[](%meta, %ids, %aux, %res) : [](buffer, buffer, buffer, buffer)
+  command.return
+}
+
+kernel.def export("agnes_pipe_full_kernel") @agnes_pipe_full_kernel() {
+  %one = index.constant 1 : index
+  %grid = index.constant 1 : index
+  %th = index.constant 1 : index
+  kernel.launch.config workgroups(%grid, %one, %one) workgroup_size(%th, %one, %one) : index
+} launch(%meta: buffer, %ids: buffer, %aux: buffer, %res: buffer) {
+  %o = index.constant 0 : offset
+  %m = buffer.view %meta[%o] : buffer -> view<13xi32>
+  %length = scalar.constant 32768 : i32
+  view.store %length, %m[3] : i32, view<13xi32>
+  view.store %length, %m[4] : i32, view<13xi32>
+  kernel.return
+}
+command.def public @agnes_pipe_full() launch(%meta: buffer, %ids: buffer, %aux: buffer, %arena: buffer, %res: buffer) {
+  kernel.launch @agnes_pipe_full_kernel[](%meta, %ids, %aux, %res) : [](buffer, buffer, buffer, buffer)
+  command.return
+}
+
+kernel.def export("agnes_pipe_shift_kernel") @agnes_pipe_shift_kernel() {
+  %one = index.constant 1 : index
+  %grid = index.constant 32 : index
+  %th = index.constant 64 : index
+  kernel.launch.config workgroups(%grid, %one, %one) workgroup_size(%th, %one, %one) : index
+} launch(%meta: buffer, %ids: buffer, %aux: buffer, %res: buffer) {
+  %o = index.constant 0 : offset
+  %m = buffer.view %meta[%o] : buffer -> view<14xi32>
+  %x = buffer.view %ids[%o] : buffer -> view<16x2048xi32>
+  %wg = kernel.workgroup.id<x> : index
+  %lane = kernel.workitem.id<x> : index
+  %c64 = index.constant 64 : index
+  %z = index.constant 0 : index
+  %i = index.madd %wg, %c64, %lane : index
+  %k = index.assume %i [range(%i, 0, 2047)] : index
+  %old0 = view.load %x[0, %k] : view<16x2048xi32> -> i32
+  %old1 = view.load %x[1, %k] : view<16x2048xi32> -> i32
+  %old2 = view.load %x[2, %k] : view<16x2048xi32> -> i32
+  %old3 = view.load %x[3, %k] : view<16x2048xi32> -> i32
+  %old4 = view.load %x[4, %k] : view<16x2048xi32> -> i32
+  %old5 = view.load %x[5, %k] : view<16x2048xi32> -> i32
+  %old6 = view.load %x[6, %k] : view<16x2048xi32> -> i32
+  %old7 = view.load %x[7, %k] : view<16x2048xi32> -> i32
+  %old8 = view.load %x[8, %k] : view<16x2048xi32> -> i32
+  %old9 = view.load %x[9, %k] : view<16x2048xi32> -> i32
+  %old10 = view.load %x[10, %k] : view<16x2048xi32> -> i32
+  %old11 = view.load %x[11, %k] : view<16x2048xi32> -> i32
+  %old12 = view.load %x[12, %k] : view<16x2048xi32> -> i32
+  %old13 = view.load %x[13, %k] : view<16x2048xi32> -> i32
+  %old14 = view.load %x[14, %k] : view<16x2048xi32> -> i32
+  %old15 = view.load %x[15, %k] : view<16x2048xi32> -> i32
+  view.store %old1, %x[0, %k] : i32, view<16x2048xi32>
+  view.store %old2, %x[1, %k] : i32, view<16x2048xi32>
+  view.store %old3, %x[2, %k] : i32, view<16x2048xi32>
+  view.store %old4, %x[3, %k] : i32, view<16x2048xi32>
+  view.store %old5, %x[4, %k] : i32, view<16x2048xi32>
+  view.store %old6, %x[5, %k] : i32, view<16x2048xi32>
+  view.store %old7, %x[6, %k] : i32, view<16x2048xi32>
+  view.store %old8, %x[7, %k] : i32, view<16x2048xi32>
+  view.store %old9, %x[8, %k] : i32, view<16x2048xi32>
+  view.store %old10, %x[9, %k] : i32, view<16x2048xi32>
+  view.store %old11, %x[10, %k] : i32, view<16x2048xi32>
+  view.store %old12, %x[11, %k] : i32, view<16x2048xi32>
+  view.store %old13, %x[12, %k] : i32, view<16x2048xi32>
+  view.store %old14, %x[13, %k] : i32, view<16x2048xi32>
+  view.store %old15, %x[14, %k] : i32, view<16x2048xi32>
+  view.store %old0, %x[15, %k] : i32, view<16x2048xi32>
+  %leader = index.cmp eq, %k, %z : index
+  scf.if %leader {
+    %prev = view.load %m[5] : view<14xi32> -> i32
+    %first = scalar.constant 2048 : i32
+    %next = scalar.addi %prev, %first : i32
+    %length = scalar.constant 30720 : i32
+    view.store %next, %m[5] : i32, view<14xi32>
+    // Source positions drive mRoPE and may differ from KV positions.
+    // For a single span the source word follows its nine-word plan.
+    %source_before = view.load %m[13] : view<14xi32> -> i32
+    %source_after = scalar.addi %source_before, %first : i32
+    view.store %source_after, %m[13] : i32, view<14xi32>
+    view.store %length, %m[3] : i32, view<14xi32>
+    view.store %length, %m[4] : i32, view<14xi32>
+  }
+  kernel.return
+}
+command.def public @agnes_pipe_shift() launch(%meta: buffer, %ids: buffer, %aux: buffer, %arena: buffer, %res: buffer) {
+  kernel.launch @agnes_pipe_shift_kernel[](%meta, %ids, %aux, %res) : [](buffer, buffer, buffer, buffer)
+  command.return
+}
+
+kernel.def export("agnes_pipe_restore_kernel") @agnes_pipe_restore_kernel() {
+  %one = index.constant 1 : index
+  %grid = index.constant 32 : index
+  %th = index.constant 64 : index
+  kernel.launch.config workgroups(%grid, %one, %one) workgroup_size(%th, %one, %one) : index
+} launch(%meta: buffer, %ids: buffer, %aux: buffer, %res: buffer) {
+  %o = index.constant 0 : offset
+  %m = buffer.view %meta[%o] : buffer -> view<14xi32>
+  %x = buffer.view %ids[%o] : buffer -> view<16x2048xi32>
+  %wg = kernel.workgroup.id<x> : index
+  %lane = kernel.workitem.id<x> : index
+  %c64 = index.constant 64 : index
+  %z = index.constant 0 : index
+  %i = index.madd %wg, %c64, %lane : index
+  %k = index.assume %i [range(%i, 0, 2047)] : index
+  %old0 = view.load %x[0, %k] : view<16x2048xi32> -> i32
+  %old1 = view.load %x[1, %k] : view<16x2048xi32> -> i32
+  %old2 = view.load %x[2, %k] : view<16x2048xi32> -> i32
+  %old3 = view.load %x[3, %k] : view<16x2048xi32> -> i32
+  %old4 = view.load %x[4, %k] : view<16x2048xi32> -> i32
+  %old5 = view.load %x[5, %k] : view<16x2048xi32> -> i32
+  %old6 = view.load %x[6, %k] : view<16x2048xi32> -> i32
+  %old7 = view.load %x[7, %k] : view<16x2048xi32> -> i32
+  %old8 = view.load %x[8, %k] : view<16x2048xi32> -> i32
+  %old9 = view.load %x[9, %k] : view<16x2048xi32> -> i32
+  %old10 = view.load %x[10, %k] : view<16x2048xi32> -> i32
+  %old11 = view.load %x[11, %k] : view<16x2048xi32> -> i32
+  %old12 = view.load %x[12, %k] : view<16x2048xi32> -> i32
+  %old13 = view.load %x[13, %k] : view<16x2048xi32> -> i32
+  %old14 = view.load %x[14, %k] : view<16x2048xi32> -> i32
+  %old15 = view.load %x[15, %k] : view<16x2048xi32> -> i32
+  view.store %old15, %x[0, %k] : i32, view<16x2048xi32>
+  view.store %old0, %x[1, %k] : i32, view<16x2048xi32>
+  view.store %old1, %x[2, %k] : i32, view<16x2048xi32>
+  view.store %old2, %x[3, %k] : i32, view<16x2048xi32>
+  view.store %old3, %x[4, %k] : i32, view<16x2048xi32>
+  view.store %old4, %x[5, %k] : i32, view<16x2048xi32>
+  view.store %old5, %x[6, %k] : i32, view<16x2048xi32>
+  view.store %old6, %x[7, %k] : i32, view<16x2048xi32>
+  view.store %old7, %x[8, %k] : i32, view<16x2048xi32>
+  view.store %old8, %x[9, %k] : i32, view<16x2048xi32>
+  view.store %old9, %x[10, %k] : i32, view<16x2048xi32>
+  view.store %old10, %x[11, %k] : i32, view<16x2048xi32>
+  view.store %old11, %x[12, %k] : i32, view<16x2048xi32>
+  view.store %old12, %x[13, %k] : i32, view<16x2048xi32>
+  view.store %old13, %x[14, %k] : i32, view<16x2048xi32>
+  view.store %old14, %x[15, %k] : i32, view<16x2048xi32>
+  %leader = index.cmp eq, %k, %z : index
+  scf.if %leader {
+    %prev = view.load %m[5] : view<14xi32> -> i32
+    %first = scalar.constant 2048 : i32
+    %next = scalar.subi %prev, %first : i32
+    %length = scalar.constant 32768 : i32
+    view.store %next, %m[5] : i32, view<14xi32>
+    // Source positions drive mRoPE and may differ from KV positions.
+    // For a single span the source word follows its nine-word plan.
+    %source_before = view.load %m[13] : view<14xi32> -> i32
+    %source_after = scalar.subi %source_before, %first : i32
+    view.store %source_after, %m[13] : i32, view<14xi32>
+    view.store %length, %m[3] : i32, view<14xi32>
+    view.store %length, %m[4] : i32, view<14xi32>
+  }
+  kernel.return
+}
+command.def public @agnes_pipe_restore() launch(%meta: buffer, %ids: buffer, %aux: buffer, %arena: buffer, %res: buffer) {
+  kernel.launch @agnes_pipe_restore_kernel[](%meta, %ids, %aux, %res) : [](buffer, buffer, buffer, buffer)
+  command.return
+}
+
+kernel.def export("agnes_pipe_materialize_kernel") @agnes_pipe_materialize_kernel() {
+  %one = index.constant 1 : index
+  %grid = index.constant 122880 : index
+  %th = index.constant 64 : index
+  kernel.launch.config workgroups(%grid, %one, %one) workgroup_size(%th, %one, %one) : index
+} launch(%meta: buffer, %ids: buffer, %aux: buffer, %res: buffer) {
+  %o = index.constant 0 : offset
+  %src_off = index.constant 167772160 : offset
+  %dst_off = index.constant 157286400 : offset
+  %map = buffer.view %aux[%src_off] : buffer -> view<524288xi32>
+  %x = buffer.view %aux[%o] : buffer -> view<524288x5x16xi32>
+  %out = buffer.view %res[%dst_off] : buffer -> view<491520xi32>
+  %y = buffer.view %res[%o] : buffer -> view<491520x5x16xi32>
+  %gid = kernel.workgroup.id<x> : index
+  %lane = kernel.workitem.id<x> : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c5 = index.constant 5 : index
+  %c16 = index.constant 16 : index
+  %shift = index.constant 32768 : index
+  %lo = index.rem %lane, %c16 : index
+  %hi = index.div %lane, %c16 : index
+  %r = index.madd %gid, %c4, %hi : index
+  %row = index.assume %r [range(%r, 0, 491519)] : index
+  %s = index.add %row, %shift : index
+  %owner = view.load %map[%s] : view<524288xi32> -> i32
+  %ok = scalar.assume %owner [range(%owner, 0, 524287)] : i32
+  %idx = index.cast %ok : i32 to index
+  scf.for %j = [%c0 to %c5 step %c1] unroll {
+    %v = view.load %x[%idx, %j, %lo] : view<524288x5x16xi32> -> i32
+    view.store %v, %y[%row, %j, %lo] : i32, view<491520x5x16xi32>
+  }
+  %lead = index.cmp eq, %lo, %c0 : index
+  scf.if %lead {
+    %id = index.cast %row : index to i32
+    view.store %id, %out[%row] : i32, view<491520xi32>
+  }
+  kernel.return
+}
+command.def public @agnes_pipe_materialize() launch(%meta: buffer, %ids: buffer, %aux: buffer, %arena: buffer, %res: buffer) {
+  kernel.launch @agnes_pipe_materialize_kernel[](%meta, %ids, %aux, %res) : [](buffer, buffer, buffer, buffer)
+  command.return
+}

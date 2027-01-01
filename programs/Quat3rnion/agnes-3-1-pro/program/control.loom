@@ -1651,7 +1651,7 @@ func.def public @publish_epoch_pc(%control_state: buffer, %plan: buffer, %media_
   func.return
 }
 
-func.def @run_epoch_part(%publish: i1, %control_state: buffer, %shape: i32, %proposes: i32, %verifies: i32, %span_count: i32, %output_count: i32, %epoch_count: i32, %continuation_shape: i32, %continuation_proposes: i32, %first_media_count: i32, %next_media_count: i32, %residual: ptr<@HalBuffer>, %metadata: ptr<@HalBuffer>, %origins: ptr<@HalBuffer>, %state: ptr<@HalBuffer>, %tokens: ptr<@HalBuffer>, %outputs: ptr<@HalBuffer>, %carry: ptr<@HalBuffer>, %committed: ptr<@HalBuffer>, %results: ptr<@HalBuffer>, %draft_cache: ptr<@HalBuffer>, %draft_origins: ptr<@HalBuffer>, %next_results: ptr<@HalBuffer>) -> (i64) {
+func.def @run_epoch_part(%fetch: i1, %publish: i1, %control_state: buffer, %shape: i32, %proposes: i32, %verifies: i32, %span_count: i32, %output_count: i32, %epoch_count: i32, %continuation_shape: i32, %continuation_proposes: i32, %first_media_count: i32, %next_media_count: i32, %residual: ptr<@HalBuffer>, %metadata: ptr<@HalBuffer>, %origins: ptr<@HalBuffer>, %state: ptr<@HalBuffer>, %tokens: ptr<@HalBuffer>, %outputs: ptr<@HalBuffer>, %carry: ptr<@HalBuffer>, %committed: ptr<@HalBuffer>, %results: ptr<@HalBuffer>, %draft_cache: ptr<@HalBuffer>, %draft_origins: ptr<@HalBuffer>, %next_results: ptr<@HalBuffer>) -> (i64) {
   %c0 = scalar.constant 0 : i32
   %c1 = scalar.constant 1 : i32
   %c0_i64 = scalar.constant 0 : i64
@@ -1684,34 +1684,38 @@ func.def @run_epoch_part(%publish: i1, %control_state: buffer, %shape: i32, %pro
     %_prop = func.call @execute_5(%pstage, %metadata, %tokens, %origins, %state, %carry) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
   }
 
-  // 2. Async 4-file PLE n-gram lookup into %residual (16 heads x 320 B = 5,120 B/token).
-  %roots_at = index.constant 2688 : offset
-  %roots = buffer.view %control_state[%roots_at] : buffer -> view<2xi32>
-  %source = view.load %roots[0] : view<2xi32> -> i32
-  %ordinal = view.load %roots[1] : view<2xi32> -> i32
-  %requests_at = index.constant 10240 : offset
-  %sizes_at = index.constant 12288 : offset
-  %stages = buffer.view %control_state[%requests_at] : buffer -> view<512xi32>
-  %sizes = buffer.view %control_state[%sizes_at] : buffer -> view<512xi64>
-  %stage = view.load %stages[%sh_i] : view<512xi32> -> i32
-  %bytes = view.load %sizes[%sh_i] : view<512xi64> -> i64
-  %header = scalar.constant 64 : i64
-  %stride = scalar.addi %bytes, %header : i64
-  %b2 = scalar.addi %stride, %stride : i64
-  %b3 = scalar.addi %b2, %stride : i64
+  // The full-span pipeline supplies its own rows. The target, feedback
+  // and optional draft warm stages are shared with the ordinary path.
+  scf.if %fetch {
+    // 2. Async 4-file PLE n-gram lookup into %residual (16 heads x 320 B = 5,120 B/token).
+    %roots_at = index.constant 2688 : offset
+    %roots = buffer.view %control_state[%roots_at] : buffer -> view<2xi32>
+    %source = view.load %roots[0] : view<2xi32> -> i32
+    %ordinal = view.load %roots[1] : view<2xi32> -> i32
+    %requests_at = index.constant 10240 : offset
+    %sizes_at = index.constant 12288 : offset
+    %stages = buffer.view %control_state[%requests_at] : buffer -> view<512xi32>
+    %sizes = buffer.view %control_state[%sizes_at] : buffer -> view<512xi64>
+    %stage = view.load %stages[%sh_i] : view<512xi32> -> i32
+    %bytes = view.load %sizes[%sh_i] : view<512xi64> -> i64
+    %header = scalar.constant 64 : i64
+    %stride = scalar.addi %bytes, %header : i64
+    %b2 = scalar.addi %stride, %stride : i64
+    %b3 = scalar.addi %b2, %stride : i64
 
-  %root = func.call @request_buffer(%ordinal) : (i32) -> (ref<@HalBuffer>)
-  %requests = ref.borrow %root : ref<@HalBuffer> -> ptr<@HalBuffer>
-  %work = func.call @execute_6(%stage, %metadata, %tokens, %origins, %state, %requests, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-  %produced = func.call @fence(%work) : (i64) -> (ref<@HalFence>)
-  %wait = ref.borrow %produced : ref<@HalFence> -> ptr<@HalFence>
-  %k0 = global.load @ple_k0 : buffer
-  %k1 = global.load @ple_k1 : buffer
-  %k2 = global.load @ple_k2 : buffer
-  %k3 = global.load @ple_k3 : buffer
-  func.call @stage_rows_quad(%source, %k0, %k1, %k2, %k3, %residual, %requests, %wait, %c0_i64, %stride, %b2, %b3, %bytes) : (i32, buffer, buffer, buffer, buffer, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalFence>, i64, i64, i64, i64, i64)
-  ref.release %produced : ref<@HalFence>
-  ref.release %root : ref<@HalBuffer>
+    %root = func.call @request_buffer(%ordinal) : (i32) -> (ref<@HalBuffer>)
+    %requests = ref.borrow %root : ref<@HalBuffer> -> ptr<@HalBuffer>
+    %work = func.call @execute_6(%stage, %metadata, %tokens, %origins, %state, %requests, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+    %produced = func.call @fence(%work) : (i64) -> (ref<@HalFence>)
+    %wait = ref.borrow %produced : ref<@HalFence> -> ptr<@HalFence>
+    %k0 = global.load @ple_k0 : buffer
+    %k1 = global.load @ple_k1 : buffer
+    %k2 = global.load @ple_k2 : buffer
+    %k3 = global.load @ple_k3 : buffer
+    func.call @stage_rows_quad(%source, %k0, %k1, %k2, %k3, %residual, %requests, %wait, %c0_i64, %stride, %b2, %b3, %bytes) : (i32, buffer, buffer, buffer, buffer, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalFence>, i64, i64, i64, i64, i64)
+    ref.release %produced : ref<@HalFence>
+    ref.release %root : ref<@HalBuffer>
+  }
 
   // 3. Target forward pass (@llm_verify or @llm_advance)
   %target = scf.if %do_verify -> (i64) {
@@ -1748,6 +1752,149 @@ func.def @run_epoch_part(%publish: i1, %control_state: buffer, %shape: i32, %pro
     scf.yield %target : i64
   }
   func.return %done : i64
+}
+
+func.def @pipe_large(%control_state: buffer, %shape: i32, %proposes: i32, %verifies: i32, %span_count: i32, %output_count: i32, %epoch_count: i32, %continuation_shape: i32, %continuation_proposes: i32, %first_media_count: i32, %next_media_count: i32, %residual: ptr<@HalBuffer>, %metadata: ptr<@HalBuffer>, %origins: ptr<@HalBuffer>, %state: ptr<@HalBuffer>, %tokens: ptr<@HalBuffer>, %outputs: ptr<@HalBuffer>, %carry: ptr<@HalBuffer>, %committed: ptr<@HalBuffer>, %results: ptr<@HalBuffer>, %draft_cache: ptr<@HalBuffer>, %draft_origins: ptr<@HalBuffer>, %next_results: ptr<@HalBuffer>) -> (i64) {
+  // Entered only for an exact 32K text span. Stage the first 2048 rows
+  // synchronously, issue the full read, then join before consuming its tail.
+  %c1 = scalar.constant 1 : i32
+  %sh_b = scalar.assume %shape [range(%shape, 0, 511)] : i32
+  %sh_i = index.cast %sh_b : i32 to index
+  %yes = scalar.constant true : i1
+  %no = scalar.constant false : i1
+  %pipe_at = index.constant 3744 : offset
+  %pipe = buffer.view %control_state[%pipe_at] : buffer -> view<8xi32>
+  %auxord = view.load %pipe[5] : view<8xi32> -> i32
+  %auxroot = func.call @request_buffer(%auxord) : (i32) -> (ref<@HalBuffer>)
+  %auxbuf = ref.borrow %auxroot : ref<@HalBuffer> -> ptr<@HalBuffer>
+  %head_tag = view.load %pipe[6] : view<8xi32> -> i32
+  %tail_tag = view.load %pipe[7] : view<8xi32> -> i32
+  %head_shape = scalar.subi %head_tag, %c1 : i32
+  %tail_shape = scalar.subi %tail_tag, %c1 : i32
+  %bounded = scalar.assume %head_shape [range(%head_shape, 0, 511)] : i32
+  %first_i = index.cast %bounded : i32 to index
+  %c0_i64 = scalar.constant 0 : i64
+  // Bind the four PLE shards.
+  %roots_at = index.constant 2688 : offset
+  %roots = buffer.view %control_state[%roots_at] : buffer -> view<2xi32>
+  %source = view.load %roots[0] : view<2xi32> -> i32
+  %ordinal = view.load %roots[1] : view<2xi32> -> i32
+  %requests_at = index.constant 10240 : offset
+  %sizes_at = index.constant 12288 : offset
+  %sizes = buffer.view %control_state[%sizes_at] : buffer -> view<512xi64>
+  %stages = buffer.view %control_state[%requests_at] : buffer -> view<512xi32>
+  %root = func.call @request_buffer(%ordinal) : (i32) -> (ref<@HalBuffer>)
+  %requests = ref.borrow %root : ref<@HalBuffer> -> ptr<@HalBuffer>
+  %st_small = view.load %pipe[0] : view<8xi32> -> i32
+  %exec_small = func.call @execute_5(%st_small, %metadata, %tokens, %auxbuf, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %lead_stage = view.load %stages[%first_i] : view<512xi32> -> i32
+  %lead_bytes = view.load %sizes[%first_i] : view<512xi64> -> i64
+  %lead_header = scalar.constant 64 : i64
+  %lead_stride = scalar.addi %lead_bytes, %lead_header : i64
+  %lead_b2 = scalar.addi %lead_stride, %lead_stride : i64
+  %lead_b3 = scalar.addi %lead_b2, %lead_stride : i64
+
+  %lead_work = func.call @execute_6(%lead_stage, %metadata, %tokens, %origins, %state, %requests, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %lead_produced = func.call @fence(%lead_work) : (i64) -> (ref<@HalFence>)
+  %lead_wait = ref.borrow %lead_produced : ref<@HalFence> -> ptr<@HalFence>
+  %lead_k0 = global.load @ple_k0 : buffer
+  %lead_k1 = global.load @ple_k1 : buffer
+  %lead_k2 = global.load @ple_k2 : buffer
+  %lead_k3 = global.load @ple_k3 : buffer
+  func.call @stage_rows_quad(%source, %lead_k0, %lead_k1, %lead_k2, %lead_k3, %residual, %requests, %lead_wait, %c0_i64, %lead_stride, %lead_b2, %lead_b3, %lead_bytes) : (i32, buffer, buffer, buffer, buffer, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalFence>, i64, i64, i64, i64, i64)
+  ref.release %lead_produced : ref<@HalFence>
+  %st_all = view.load %pipe[1] : view<8xi32> -> i32
+  %exec_all = func.call @execute_5(%st_all, %metadata, %tokens, %auxbuf, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %stage = view.load %stages[%sh_i] : view<512xi32> -> i32
+  %fullbytes = view.load %sizes[%sh_i] : view<512xi64> -> i64
+  %header = scalar.constant 64 : i64
+  %stride = scalar.addi %fullbytes, %header : i64
+  %b2 = scalar.addi %stride, %stride : i64
+  %b3 = scalar.addi %b2, %stride : i64
+
+  %work = func.call @execute_6(%stage, %metadata, %tokens, %origins, %state, %requests, %auxbuf) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %produced = func.call @fence(%work) : (i64) -> (ref<@HalFence>)
+  %wait = ref.borrow %produced : ref<@HalFence> -> ptr<@HalFence>
+  %k0 = global.load @ple_k0 : buffer
+  %k1 = global.load @ple_k1 : buffer
+  %k2 = global.load @ple_k2 : buffer
+  %k3 = global.load @ple_k3 : buffer
+  %st_small_again = view.load %pipe[0] : view<8xi32> -> i32
+  %exec_small_again = func.call @execute_5(%st_small_again, %metadata, %tokens, %auxbuf, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %file_f0, %file_o0, %file_l0 = func.call @table_file(%source, %k0) : (i32, buffer) -> (ref<@HalFile>, i64, i64)
+  %file_f1, %file_o1, %file_l1 = func.call @table_file(%source, %k1) : (i32, buffer) -> (ref<@HalFile>, i64, i64)
+  %file_f2, %file_o2, %file_l2 = func.call @table_file(%source, %k2) : (i32, buffer) -> (ref<@HalFile>, i64, i64)
+  %file_f3, %file_o3, %file_l3 = func.call @table_file(%source, %k3) : (i32, buffer) -> (ref<@HalFile>, i64, i64)
+  %file_h0 = ref.borrow %file_f0 : ref<@HalFile> -> ptr<@HalFile>
+  %file_h1 = ref.borrow %file_f1 : ref<@HalFile> -> ptr<@HalFile>
+  %file_h2 = ref.borrow %file_f2 : ref<@HalFile> -> ptr<@HalFile>
+  %file_h3 = ref.borrow %file_f3 : ref<@HalFile> -> ptr<@HalFile>
+  %file_files0 = view.alloca<private> : view<1xptr<@HalFile>>
+  %file_in0 = view.alloca<private> : view<2xi64>
+  %file_files1 = view.alloca<private> : view<1xptr<@HalFile>>
+  %file_in1 = view.alloca<private> : view<2xi64>
+  %file_files2 = view.alloca<private> : view<1xptr<@HalFile>>
+  %file_in2 = view.alloca<private> : view<2xi64>
+  %file_files3 = view.alloca<private> : view<1xptr<@HalFile>>
+  %file_in3 = view.alloca<private> : view<2xi64>
+  %file_bufs = view.alloca<private> : view<1xptr<@HalBuffer>>
+  %file_outw = view.alloca<private> : view<2xi64>
+  %file_z = scalar.constant 0 : i64
+  %file_rest = scalar.constant -1 : i64
+  %file_hdr = scalar.constant 64 : i64
+  %file_s0 = scalar.addi %c0_i64, %file_hdr : i64
+  %file_s1 = scalar.addi %stride, %file_hdr : i64
+  %file_s2 = scalar.addi %b2, %file_hdr : i64
+  %file_s3 = scalar.addi %b3, %file_hdr : i64
+  view.store %file_h0, %file_files0[0] : ptr<@HalFile>, view<1xptr<@HalFile>>
+  view.store %file_o0, %file_in0[0] : i64, view<2xi64>
+  view.store %file_l0, %file_in0[1] : i64, view<2xi64>
+  view.store %file_h1, %file_files1[0] : ptr<@HalFile>, view<1xptr<@HalFile>>
+  view.store %file_o1, %file_in1[0] : i64, view<2xi64>
+  view.store %file_l1, %file_in1[1] : i64, view<2xi64>
+  view.store %file_h2, %file_files2[0] : ptr<@HalFile>, view<1xptr<@HalFile>>
+  view.store %file_o2, %file_in2[0] : i64, view<2xi64>
+  view.store %file_l2, %file_in2[1] : i64, view<2xi64>
+  view.store %file_h3, %file_files3[0] : ptr<@HalFile>, view<1xptr<@HalFile>>
+  view.store %file_o3, %file_in3[0] : i64, view<2xi64>
+  view.store %file_l3, %file_in3[1] : i64, view<2xi64>
+  view.store %auxbuf, %file_bufs[0] : ptr<@HalBuffer>, view<1xptr<@HalBuffer>>
+  view.store %file_z, %file_outw[0] : i64, view<2xi64>
+  view.store %file_rest, %file_outw[1] : i64, view<2xi64>
+  %file_d0 = func.call @read_rows(%file_files0, %file_in0, %file_bufs, %file_outw, %wait, %requests, %file_s0, %fullbytes, %requests, %c0_i64) : (view<1xptr<@HalFile>>, view<2xi64>, view<1xptr<@HalBuffer>>, view<2xi64>, ptr<@HalFence>, ptr<@HalBuffer>, i64, i64, ptr<@HalBuffer>, i64) -> (ref<@HalFence>)
+  %file_d1 = func.call @read_rows(%file_files1, %file_in1, %file_bufs, %file_outw, %wait, %requests, %file_s1, %fullbytes, %requests, %stride) : (view<1xptr<@HalFile>>, view<2xi64>, view<1xptr<@HalBuffer>>, view<2xi64>, ptr<@HalFence>, ptr<@HalBuffer>, i64, i64, ptr<@HalBuffer>, i64) -> (ref<@HalFence>)
+  %file_d2 = func.call @read_rows(%file_files2, %file_in2, %file_bufs, %file_outw, %wait, %requests, %file_s2, %fullbytes, %requests, %b2) : (view<1xptr<@HalFile>>, view<2xi64>, view<1xptr<@HalBuffer>>, view<2xi64>, ptr<@HalFence>, ptr<@HalBuffer>, i64, i64, ptr<@HalBuffer>, i64) -> (ref<@HalFence>)
+  %file_d3 = func.call @read_rows(%file_files3, %file_in3, %file_bufs, %file_outw, %wait, %requests, %file_s3, %fullbytes, %requests, %b3) : (view<1xptr<@HalFile>>, view<2xi64>, view<1xptr<@HalBuffer>>, view<2xi64>, ptr<@HalFence>, ptr<@HalBuffer>, i64, i64, ptr<@HalBuffer>, i64) -> (ref<@HalFence>)
+  %file_r0 = ref.borrow %file_d0 : ref<@HalFence> -> ptr<@HalFence>
+  %file_r1 = ref.borrow %file_d1 : ref<@HalFence> -> ptr<@HalFence>
+  %file_r2 = ref.borrow %file_d2 : ref<@HalFence> -> ptr<@HalFence>
+  %file_r3 = ref.borrow %file_d3 : ref<@HalFence> -> ptr<@HalFence>
+  // Run and warm the prefix while all four file reads are outstanding.
+  %prefix = func.call @run_epoch_part(%no, %no, %control_state, %head_shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  func.call @join_reads(%file_r0) : (ptr<@HalFence>)
+  func.call @join_reads(%file_r1) : (ptr<@HalFence>)
+  func.call @join_reads(%file_r2) : (ptr<@HalFence>)
+  func.call @join_reads(%file_r3) : (ptr<@HalFence>)
+  ref.release %file_d0 : ref<@HalFence>
+  ref.release %file_d1 : ref<@HalFence>
+  ref.release %file_d2 : ref<@HalFence>
+  ref.release %file_d3 : ref<@HalFence>
+  ref.release %file_f0 : ref<@HalFile>
+  ref.release %file_f1 : ref<@HalFile>
+  ref.release %file_f2 : ref<@HalFile>
+  ref.release %file_f3 : ref<@HalFile>
+  ref.release %produced : ref<@HalFence>
+  ref.release %root : ref<@HalBuffer>
+
+  %st_materialize = view.load %pipe[4] : view<8xi32> -> i32
+  %exec_materialize = func.call @execute_5(%st_materialize, %metadata, %tokens, %auxbuf, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %st_shift = view.load %pipe[2] : view<8xi32> -> i32
+  %exec_shift = func.call @execute_5(%st_shift, %metadata, %tokens, %auxbuf, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %last = func.call @run_epoch_part(%no, %yes, %control_state, %tail_shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %st_restore = view.load %pipe[3] : view<8xi32> -> i32
+  %exec_restore = func.call @execute_5(%st_restore, %metadata, %tokens, %auxbuf, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  ref.release %auxroot : ref<@HalBuffer>
+  func.return %exec_restore : i64
 }
 
 func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %verifies: i32, %span_count: i32, %output_count: i32, %epoch_count: i32, %continuation_shape: i32, %continuation_proposes: i32, %first_media_count: i32, %next_media_count: i32, %residual: ptr<@HalBuffer>, %metadata: ptr<@HalBuffer>, %origins: ptr<@HalBuffer>, %state: ptr<@HalBuffer>, %tokens: ptr<@HalBuffer>, %outputs: ptr<@HalBuffer>, %carry: ptr<@HalBuffer>, %committed: ptr<@HalBuffer>, %results: ptr<@HalBuffer>, %draft_cache: ptr<@HalBuffer>, %draft_origins: ptr<@HalBuffer>, %next_results: ptr<@HalBuffer>) -> (i64) {
@@ -1789,51 +1936,70 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
   %short_end = scalar.andi %short_span, %fits : i1
   %yes = scalar.constant true : i1
   %no = scalar.constant false : i1
-  %done = scf.if %short_end -> (i64) {
-    %edge_at = index.constant 3720 : offset
-    %edge = buffer.view %control_state[%edge_at] : buffer -> view<4xi32>
-    %z = index.constant 0 : index
-    %one = index.constant 1 : index
-    %n = index.constant 512 : index
-    %entry = scalar.constant 256 : i64
-    %small = scalar.muli %tail, %entry : i64
-    %big = scalar.subi %len, %tail : i64
-    %main = scalar.muli %big, %entry : i64
-    %high = scalar.constant 999999999 : i64
-    %head_shape, %hs, %tail_shape, %ts = scf.for %j = [%z to %n step %one](%p = %shape : i32, %u = %high : i64, %q = %shape : i32, %v = %high : i64) -> (i32, i64, i32, i64) {
-      %jb = index.assume %j [range(%j, 0, 511)] : index
-      %idx = index.cast %jb : index to i32
-      %size = view.load %sizes[%jb] : view<512xi64> -> i64
-      %f1 = scalar.cmpi uge, %size, %main : i64
-      %f2 = scalar.cmpi ult, %size, %u : i64
-      %f3 = scalar.cmpi uge, %size, %small : i64
-      %f4 = scalar.cmpi ult, %size, %v : i64
-      %fh = scalar.andi %f1, %f2 : i1
-      %ft = scalar.andi %f3, %f4 : i1
-      %p2 = scf.select %fh, %idx, %p : i32
-      %u2 = scf.select %fh, %size, %u : i64
-      %q2 = scf.select %ft, %idx, %q : i32
-      %v2 = scf.select %ft, %size, %v : i64
-      scf.yield %p2, %u2, %q2, %v2 : i32, i64, i32, i64
-    }
-    %saved_ordinal = view.load %edge[3] : view<4xi32> -> i32
-    %saved_ref = func.call @request_buffer(%saved_ordinal) : (i32) -> (ref<@HalBuffer>)
-    %saved = ref.borrow %saved_ref : ref<@HalBuffer> -> ptr<@HalBuffer>
-    %head_id = view.load %edge[0] : view<4xi32> -> i32
-    %_head = func.call @execute_5(%head_id, %metadata, %tokens, %saved, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-    %prefix = func.call @run_epoch_part(%no, %control_state, %head_shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-    %tail_id = view.load %edge[1] : view<4xi32> -> i32
-    %_tail = func.call @execute_5(%tail_id, %metadata, %tokens, %saved, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-    %last = func.call @run_epoch_part(%yes, %control_state, %tail_shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-    %restore_id = view.load %edge[2] : view<4xi32> -> i32
-    %_restore = func.call @execute_5(%restore_id, %metadata, %tokens, %saved, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-    ref.release %saved_ref : ref<@HalBuffer>
-    scf.yield %_restore : i64
+  %pipe_at = index.constant 3744 : offset
+  %pipe = buffer.view %control_state[%pipe_at] : buffer -> view<8xi32>
+  %head_tag = view.load %pipe[6] : view<8xi32> -> i32
+  %tail_tag = view.load %pipe[7] : view<8xi32> -> i32
+  %has_head = scalar.cmpi ne, %head_tag, %c0 : i32
+  %has_tail = scalar.cmpi ne, %tail_tag, %c0 : i32
+  %has_shapes = scalar.andi %has_head, %has_tail : i1
+  %whole = scalar.constant 32768 : i64
+  %all_tokens = scalar.cmpi eq, %len, %whole : i64
+  %exact_size = scalar.cmpi eq, %actual, %limit : i64
+  %complete = scalar.andi %all_tokens, %exact_size : i1
+  %eligible = scalar.andi %complete, %plain_span : i1
+  %pipeline = scalar.andi %eligible, %has_shapes : i1
+  %result = scf.if %pipeline -> (i64) {
+    %piped = func.call @pipe_large(%control_state, %shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+    scf.yield %piped : i64
   } else {
-    %ordinary = func.call @run_epoch_part(%yes, %control_state, %shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
-    scf.yield %ordinary : i64
+    %done = scf.if %short_end -> (i64) {
+      %edge_at = index.constant 3720 : offset
+      %edge = buffer.view %control_state[%edge_at] : buffer -> view<4xi32>
+      %z = index.constant 0 : index
+      %one = index.constant 1 : index
+      %n = index.constant 512 : index
+      %entry = scalar.constant 256 : i64
+      %small = scalar.muli %tail, %entry : i64
+      %big = scalar.subi %len, %tail : i64
+      %main = scalar.muli %big, %entry : i64
+      %high = scalar.constant 999999999 : i64
+      %head_shape, %hs, %tail_shape, %ts = scf.for %j = [%z to %n step %one](%p = %shape : i32, %u = %high : i64, %q = %shape : i32, %v = %high : i64) -> (i32, i64, i32, i64) {
+        %jb = index.assume %j [range(%j, 0, 511)] : index
+        %idx = index.cast %jb : index to i32
+        %size = view.load %sizes[%jb] : view<512xi64> -> i64
+        %f1 = scalar.cmpi uge, %size, %main : i64
+        %f2 = scalar.cmpi ult, %size, %u : i64
+        %f3 = scalar.cmpi uge, %size, %small : i64
+        %f4 = scalar.cmpi ult, %size, %v : i64
+        %fh = scalar.andi %f1, %f2 : i1
+        %ft = scalar.andi %f3, %f4 : i1
+        %p2 = scf.select %fh, %idx, %p : i32
+        %u2 = scf.select %fh, %size, %u : i64
+        %q2 = scf.select %ft, %idx, %q : i32
+        %v2 = scf.select %ft, %size, %v : i64
+        scf.yield %p2, %u2, %q2, %v2 : i32, i64, i32, i64
+      }
+      %saved_ordinal = view.load %edge[3] : view<4xi32> -> i32
+      %saved_ref = func.call @request_buffer(%saved_ordinal) : (i32) -> (ref<@HalBuffer>)
+      %saved = ref.borrow %saved_ref : ref<@HalBuffer> -> ptr<@HalBuffer>
+      %head_id = view.load %edge[0] : view<4xi32> -> i32
+      %_head = func.call @execute_5(%head_id, %metadata, %tokens, %saved, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+      %prefix = func.call @run_epoch_part(%yes, %no, %control_state, %head_shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+      %tail_id = view.load %edge[1] : view<4xi32> -> i32
+      %_tail = func.call @execute_5(%tail_id, %metadata, %tokens, %saved, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+      %last = func.call @run_epoch_part(%yes, %yes, %control_state, %tail_shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+      %restore_id = view.load %edge[2] : view<4xi32> -> i32
+      %_restore = func.call @execute_5(%restore_id, %metadata, %tokens, %saved, %state, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+      ref.release %saved_ref : ref<@HalBuffer>
+      scf.yield %_restore : i64
+    } else {
+      %ordinary = func.call @run_epoch_part(%yes, %yes, %control_state, %shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+      scf.yield %ordinary : i64
+    }
+    scf.yield %done : i64
   }
-  func.return %done : i64
+  func.return %result : i64
 }
 
 func.def public @step(%state: buffer, %initialize: i32, %source_position: i32, %input_count: i32, %residual: ptr<@HalBuffer>, %control: ptr<@HalBuffer>, %recurrent: ptr<@HalBuffer>, %attention: ptr<@HalBuffer>, %tokens: ptr<@HalBuffer>, %progress: ptr<@HalBuffer>) -> (i64, i32) {
