@@ -1,0 +1,10 @@
+// Configuration declarations for Pixal3D Multi-View (wenis/pixal3d-mv, mesh ABI v2).
+// res_mode: 0 = 512 (32^3 SS -> 512^3 O-Voxel), 1 = 1024_cascade (64^3 -> 1024^3 O-Voxel)
+// steps: flow-matching Euler steps (default 12, range 1..50)
+// view_count: number of posed input views (1..8, default 4)
+// birefnet_mask: bitmask of views requiring alpha-only BiRefNet matting (bit v = 1 runs BiRefNet)
+
+config.decl @t3d.res_mode : %value: index where [range(%value, 0, 2)]
+config.decl @t3d.steps : %value: index where [range(%value, 1, 50)]
+config.decl @t3d.view_count : %value: index where [range(%value, 1, 8)]
+config.decl @t3d.birefnet_mask : %value: index where [range(%value, 0, 255)]

@@ -1,0 +1,977 @@
+// Stage 0 MV (Pixal3D Multi-View): Native Loom Multi-View Preprocess, Streaming ProjGridMV & Fusion.
+// Reuses @t3d_birefnet_predict_alpha from stage0_birefnet.loom and @p3d_naf_upsample from stage0_pixal3d.loom!
+
+target.decl @t3d_wave32
+
+command.decl @t3d_birefnet_predict_alpha() launch(%w: buffer, %x_in: buffer, %alpha_1024: buffer)
+
+// ============================================================================
+// 0. Init cam_buf[4] = fov_deg_0 from req_buf view_meta[0] (byte 16 + 64 + 52 = 132)
+// ============================================================================
+kernel.def target(@t3d_wave32) @p3d_mv_init_cam() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%req_buf: buffer, %cam_buf: buffer) {
+  %origin = index.constant 0 : offset
+  %o132 = index.constant 132 : offset
+  %rv = buffer.view %req_buf[%o132] : buffer -> view<1xf32>
+  %cv = buffer.view %cam_buf[%origin] : buffer -> view<8xf32>
+  %z0 = scalar.constant 0.0 : f32
+  %fov0 = view.load %rv[0] : view<1xf32> -> f32
+  view.store %z0, %cv[0] : f32, view<8xf32>
+  view.store %z0, %cv[1] : f32, view<8xf32>
+  view.store %z0, %cv[2] : f32, view<8xf32>
+  view.store %z0, %cv[3] : f32, view<8xf32>
+  view.store %fov0, %cv[4] : f32, view<8xf32>
+  view.store %z0, %cv[5] : f32, view<8xf32>
+  view.store %z0, %cv[6] : f32, view<8xf32>
+  view.store %z0, %cv[7] : f32, view<8xf32>
+  kernel.return
+}
+
+// ============================================================================
+// 1. Multi-View RGBA8 [view_v] -> [1024, 1024, 3] ImageNet-norm + [1024, 1024] alpha F32
+//    Reads (w, h, pixel_offset) from req_buf at byte offset 64 + view_idx * 192.
+// ============================================================================
+kernel.def target(@t3d_wave32) @p3d_mv_rgba_to_1024() {
+  %c4096 = index.constant 4096 : index
+  %c1 = index.constant 1 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%c4096, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%view_idx: index, %req_buf: buffer, %input_rgba: buffer, %img_1024_norm: buffer, %alpha_1024: buffer) {
+  %origin = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c3 = index.constant 3 : index
+  %c256 = index.constant 256 : index
+  %c1024 = index.constant 1024 : index
+
+  %v = index.assume %view_idx [ge(%view_idx, 0), lt(%view_idx, 8)] : index
+  %o80 = index.constant 80 : offset
+  %o192 = index.constant 192 : offset
+  %_f0 = index.scale %v, %o192 : index, offset -> offset
+  %voff = index.add %o80, %_f0 : offset
+  %vm_u32 = buffer.view %req_buf[%voff] : buffer -> view<8xi32>
+  %vm_u64 = buffer.view %req_buf[%voff] : buffer -> view<4xi64>
+  %in_w_i = view.load %vm_u32[0] : view<8xi32> -> i32
+  %in_h_i = view.load %vm_u32[1] : view<8xi32> -> i32
+  %p_off_64 = view.load %vm_u64[1] : view<4xi64> -> i64
+  %p_off_b = scalar.assume %p_off_64 [range(%p_off_64, 0, 2147483647)] : i64
+  %p_off = index.cast %p_off_b : i64 to offset
+
+  %_f1 = index.cast %in_w_i : i32 to index
+  %wa = index.assume %_f1 [ge(%_f1, 1), le(%_f1, 4096)] : index
+  %_f2 = index.cast %in_h_i : i32 to index
+  %ha = index.assume %_f2 [ge(%_f2, 1), le(%_f2, 4096)] : index
+
+  %wg_r = kernel.workgroup.id<x> : index
+  %wg = index.assume %wg_r [ge(%wg_r, 0), lt(%wg_r, 4096)] : index
+  %tid_r = kernel.workitem.id<x> : index
+  %tid = index.assume %tid_r [ge(%tid_r, 0), lt(%tid_r, 256)] : index
+  %pix = index.madd %wg, %c256, %tid : index
+  %oy = index.div %pix, %c1024 : index
+  %ox = index.rem %pix, %c1024 : index
+
+  %iv = buffer.view %input_rgba[%p_off] : buffer -> view<[%ha]x[%wa]x4xi8>
+  %ov = buffer.view %img_1024_norm[%origin] : buffer -> view<1024x1024x3xf32>
+  %av = buffer.view %alpha_1024[%origin] : buffer -> view<1024x1024xf32>
+
+  %_f3 = index.cast %ha : index to i32
+  %hf = scalar.uitofp %_f3 : i32 to f32
+  %_f4 = index.cast %wa : index to i32
+  %wf = scalar.uitofp %_f4 : i32 to f32
+  %_f5 = index.cast %oy : index to i32
+  %oyf = scalar.uitofp %_f5 : i32 to f32
+  %_f6 = index.cast %ox : index to i32
+  %oxf = scalar.uitofp %_f6 : i32 to f32
+  %half = scalar.constant 0.5 : f32
+  %c1024f = scalar.constant 1024.0 : f32
+  %_f7 = scalar.addf %oyf, %half : f32
+  %_f8 = scalar.divf %_f7, %c1024f : f32
+  %_f9 = scalar.mulf %_f8, %hf : f32
+  %sy_r = scalar.subf %_f9, %half : f32
+  %_f10 = scalar.addf %oxf, %half : f32
+  %_f11 = scalar.divf %_f10, %c1024f : f32
+  %_f12 = scalar.mulf %_f11, %wf : f32
+  %sx_r = scalar.subf %_f12, %half : f32
+  %z0 = scalar.constant 0.0 : f32
+  %one = scalar.constant 1.0 : f32
+  %hm1f = scalar.subf %hf, %one : f32
+  %wm1f = scalar.subf %wf, %one : f32
+  %_f13 = scalar.maxnumf %sy_r, %z0 : f32
+  %sy = scalar.minnumf %_f13, %hm1f : f32
+  %_f14 = scalar.maxnumf %sx_r, %z0 : f32
+  %sx = scalar.minnumf %_f14, %wm1f : f32
+  %y0f = scalar.floorf %sy : f32
+  %x0f = scalar.floorf %sx : f32
+  %ly = scalar.subf %sy, %y0f : f32
+  %lx = scalar.subf %sx, %x0f : f32
+  %omly = scalar.subf %one, %ly : f32
+  %omlx = scalar.subf %one, %lx : f32
+  %w00 = scalar.mulf %omly, %omlx : f32
+  %w01 = scalar.mulf %omly, %lx : f32
+  %w10 = scalar.mulf %ly, %omlx : f32
+  %w11 = scalar.mulf %ly, %lx : f32
+
+  %hm1 = index.sub %ha, %c1 : index
+  %wm1 = index.sub %wa, %c1 : index
+  %_f15 = scalar.fptosi %y0f : f32 to i32
+  %y0_r = index.cast %_f15 : i32 to index
+  %_f16 = scalar.fptosi %x0f : f32 to i32
+  %x0_r = index.cast %_f16 : i32 to index
+  %y0 = index.assume %y0_r [ge(%y0_r, 0), lt(%y0_r, %ha)] : index
+  %x0 = index.assume %x0_r [ge(%x0_r, 0), lt(%x0_r, %wa)] : index
+  %y1_p = index.add %y0, %c1 : index
+  %x1_p = index.add %x0, %c1 : index
+  %_f17 = index.cmp ult, %y1_p, %ha : index
+  %y1_r = scf.select %_f17, %y1_p, %hm1 : index
+  %_f18 = index.cmp ult, %x1_p, %wa : index
+  %x1_r = scf.select %_f18, %x1_p, %wm1 : index
+  %y1 = index.assume %y1_r [ge(%y1_r, 0), lt(%y1_r, %ha)] : index
+  %x1 = index.assume %x1_r [ge(%x1_r, 0), lt(%x1_r, %wa)] : index
+
+  %inv255 = scalar.constant 0.00392156862745098 : f32
+  %m0 = scalar.constant 0.485 : f32
+  %m1 = scalar.constant 0.456 : f32
+  %m2 = scalar.constant 0.406 : f32
+  %is0 = scalar.constant 4.366812227074235 : f32
+  %is1 = scalar.constant 4.464285714285714 : f32
+  %is2 = scalar.constant 4.444444444444445 : f32
+
+  scf.for %ch = [%c0 to %c3 step %c1] unroll {
+    %_f19 = view.load %iv[%y0, %x0, %ch] : view<[%ha]x[%wa]x4xi8> -> i8
+    %_f20 = scalar.extui %_f19 : i8 to i32
+    %f00 = scalar.uitofp %_f20 : i32 to f32
+    %_f21 = view.load %iv[%y0, %x1, %ch] : view<[%ha]x[%wa]x4xi8> -> i8
+    %_f22 = scalar.extui %_f21 : i8 to i32
+    %f01 = scalar.uitofp %_f22 : i32 to f32
+    %_f23 = view.load %iv[%y1, %x0, %ch] : view<[%ha]x[%wa]x4xi8> -> i8
+    %_f24 = scalar.extui %_f23 : i8 to i32
+    %f10 = scalar.uitofp %_f24 : i32 to f32
+    %_f25 = view.load %iv[%y1, %x1, %ch] : view<[%ha]x[%wa]x4xi8> -> i8
+    %_f26 = scalar.extui %_f25 : i8 to i32
+    %f11 = scalar.uitofp %_f26 : i32 to f32
+    %_f27 = scalar.mulf %f00, %w00 : f32
+    %_f28 = scalar.mulf %f01, %w01 : f32
+    %s01 = scalar.addf %_f27, %_f28 : f32
+    %_f29 = scalar.mulf %f10, %w10 : f32
+    %_f30 = scalar.mulf %f11, %w11 : f32
+    %s23 = scalar.addf %_f29, %_f30 : f32
+    %_f31 = scalar.addf %s01, %s23 : f32
+    %val01 = scalar.mulf %_f31, %inv255 : f32
+    %is_c0 = index.cmp eq, %ch, %c0 : index
+    %is_c1 = index.cmp eq, %ch, %c1 : index
+    %_f32 = scf.select %is_c1, %m1, %m2 : f32
+    %mn = scf.select %is_c0, %m0, %_f32 : f32
+    %_f33 = scf.select %is_c1, %is1, %is2 : f32
+    %isd = scf.select %is_c0, %is0, %_f33 : f32
+    %_f34 = scalar.subf %val01, %mn : f32
+    %norm = scalar.mulf %_f34, %isd : f32
+    view.store %norm, %ov[%oy, %ox, %ch] : f32, view<1024x1024x3xf32>
+  }
+  %_f35 = view.load %iv[%y0, %x0, %c3] : view<[%ha]x[%wa]x4xi8> -> i8
+  %_f36 = scalar.extui %_f35 : i8 to i32
+  %a00 = scalar.uitofp %_f36 : i32 to f32
+  %_f37 = view.load %iv[%y0, %x1, %c3] : view<[%ha]x[%wa]x4xi8> -> i8
+  %_f38 = scalar.extui %_f37 : i8 to i32
+  %a01 = scalar.uitofp %_f38 : i32 to f32
+  %_f39 = view.load %iv[%y1, %x0, %c3] : view<[%ha]x[%wa]x4xi8> -> i8
+  %_f40 = scalar.extui %_f39 : i8 to i32
+  %a10 = scalar.uitofp %_f40 : i32 to f32
+  %_f41 = view.load %iv[%y1, %x1, %c3] : view<[%ha]x[%wa]x4xi8> -> i8
+  %_f42 = scalar.extui %_f41 : i8 to i32
+  %a11 = scalar.uitofp %_f42 : i32 to f32
+  %_f43 = scalar.mulf %a00, %w00 : f32
+  %_f44 = scalar.mulf %a01, %w01 : f32
+  %av0 = scalar.addf %_f43, %_f44 : f32
+  %_f45 = scalar.mulf %a10, %w10 : f32
+  %_f46 = scalar.mulf %a11, %w11 : f32
+  %av1 = scalar.addf %_f45, %_f46 : f32
+  %_f47 = scalar.addf %av0, %av1 : f32
+  %af = scalar.mulf %_f47, %inv255 : f32
+  view.store %af, %av[%oy, %ox] : f32, view<1024x1024xf32>
+  kernel.return
+}
+
+// ============================================================================
+// 2. Multi-View Premultiply + Resize WITHOUT Crop or Rescale (exact camera framing!)
+//    When use_raw_alpha=true (view had alpha, BiRefNet skipped), samples alpha directly
+//    from input_rgba (exact 1:1 pixel identity when h==out_s && w==out_s!).
+//    When use_raw_alpha=false (BiRefNet ran), samples alpha from alpha_1024.
+// ============================================================================
+kernel.def target(@t3d_wave32) @p3d_mv_premul_resize_norm(%grid_p: index) {
+  %c1 = index.constant 1 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%grid_p, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%view_idx: index, %out_s: index, %grid_p: index, %use_raw_alpha: i1, %req_buf: buffer, %input_rgba: buffer, %alpha_1024: buffer, %img_01: buffer, %img_norm: buffer) {
+  %origin = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c3 = index.constant 3 : index
+  %c256 = index.constant 256 : index
+  %c1023 = index.constant 1023 : index
+  %c1024 = index.constant 1024 : index
+
+  %v = index.assume %view_idx [ge(%view_idx, 0), lt(%view_idx, 8)] : index
+  %sa = index.assume %out_s [ge(%out_s, 64), le(%out_s, 1024)] : index
+  %gp = index.assume %grid_p [ge(%grid_p, 1)] : index
+  %npix = index.mul %sa, %sa : index
+
+  %o80 = index.constant 80 : offset
+  %o192 = index.constant 192 : offset
+  %_f48 = index.scale %v, %o192 : index, offset -> offset
+  %voff = index.add %o80, %_f48 : offset
+  %vm_u32 = buffer.view %req_buf[%voff] : buffer -> view<8xi32>
+  %vm_u64 = buffer.view %req_buf[%voff] : buffer -> view<4xi64>
+  %in_w_i = view.load %vm_u32[0] : view<8xi32> -> i32
+  %in_h_i = view.load %vm_u32[1] : view<8xi32> -> i32
+  %p_off_64 = view.load %vm_u64[1] : view<4xi64> -> i64
+  %p_off_b = scalar.assume %p_off_64 [range(%p_off_64, 0, 2147483647)] : i64
+  %p_off = index.cast %p_off_b : i64 to offset
+
+  %_f49 = index.cast %in_w_i : i32 to index
+  %wa = index.assume %_f49 [ge(%_f49, 1), le(%_f49, 4096)] : index
+  %_f50 = index.cast %in_h_i : i32 to index
+  %ha = index.assume %_f50 [ge(%_f50, 1), le(%_f50, 4096)] : index
+
+  %iv = buffer.view %input_rgba[%p_off] : buffer -> view<[%ha]x[%wa]x4xi8>
+  %av = buffer.view %alpha_1024[%origin] : buffer -> view<1024x1024xf32>
+  %o01 = buffer.view %img_01[%origin] : buffer -> view<[%sa]x[%sa]x3xf32>
+  %onm = buffer.view %img_norm[%origin] : buffer -> view<[%sa]x[%sa]x3xf32>
+
+  %wg = kernel.workgroup.id<x> : index
+  %tid_r = kernel.workitem.id<x> : index
+  %tid = index.assume %tid_r [ge(%tid_r, 0), lt(%tid_r, 256)] : index
+  %stride = index.mul %gp, %c256 : index
+  %start = index.madd %wg, %c256, %tid : index
+
+  %_f51 = index.cast %ha : index to i32
+  %hf = scalar.uitofp %_f51 : i32 to f32
+  %_f52 = index.cast %wa : index to i32
+  %wf = scalar.uitofp %_f52 : i32 to f32
+  %_f53 = index.cast %sa : index to i32
+  %sf = scalar.uitofp %_f53 : i32 to f32
+  %half = scalar.constant 0.5 : f32
+  %z0 = scalar.constant 0.0 : f32
+  %one = scalar.constant 1.0 : f32
+  %c1024f = scalar.constant 1024.0 : f32
+  %c1023f = scalar.constant 1023.0 : f32
+  %hm1f = scalar.subf %hf, %one : f32
+  %wm1f = scalar.subf %wf, %one : f32
+  %hm1 = index.sub %ha, %c1 : index
+  %wm1 = index.sub %wa, %c1 : index
+  %inv255 = scalar.constant 0.00392156862745098 : f32
+  %m0 = scalar.constant 0.485 : f32
+  %m1 = scalar.constant 0.456 : f32
+  %m2 = scalar.constant 0.406 : f32
+  %is0 = scalar.constant 4.366812227074235 : f32
+  %is1 = scalar.constant 4.464285714285714 : f32
+  %is2 = scalar.constant 4.444444444444445 : f32
+
+  scf.for %pix = [%start to %npix step %stride] {
+    %_f54 = index.div %pix, %sa : index
+    %oy = index.assume %_f54 [ge(%_f54, 0), lt(%_f54, %sa)] : index
+    %_f55 = index.rem %pix, %sa : index
+    %ox = index.assume %_f55 [ge(%_f55, 0), lt(%_f55, %sa)] : index
+    %_f56 = index.cast %oy : index to i32
+    %oyf = scalar.uitofp %_f56 : i32 to f32
+    %_f57 = index.cast %ox : index to i32
+    %oxf = scalar.uitofp %_f57 : i32 to f32
+    %_f58 = scalar.addf %oyf, %half : f32
+    %ny = scalar.divf %_f58, %sf : f32
+    %_f59 = scalar.addf %oxf, %half : f32
+    %nx = scalar.divf %_f59, %sf : f32
+
+    %_f60 = scalar.mulf %ny, %hf : f32
+    %_f61 = scalar.subf %_f60, %half : f32
+    %_f62 = scalar.maxnumf %_f61, %z0 : f32
+    %sy = scalar.minnumf %_f62, %hm1f : f32
+    %_f63 = scalar.mulf %nx, %wf : f32
+    %_f64 = scalar.subf %_f63, %half : f32
+    %_f65 = scalar.maxnumf %_f64, %z0 : f32
+    %sx = scalar.minnumf %_f65, %wm1f : f32
+    %y0f = scalar.floorf %sy : f32
+    %x0f = scalar.floorf %sx : f32
+    %ly = scalar.subf %sy, %y0f : f32
+    %lx = scalar.subf %sx, %x0f : f32
+    %_f66 = scalar.subf %one, %ly : f32
+    %_f67 = scalar.subf %one, %lx : f32
+    %w00 = scalar.mulf %_f66, %_f67 : f32
+    %_f68 = scalar.subf %one, %ly : f32
+    %w01 = scalar.mulf %_f68, %lx : f32
+    %_f69 = scalar.subf %one, %lx : f32
+    %w10 = scalar.mulf %ly, %_f69 : f32
+    %w11 = scalar.mulf %ly, %lx : f32
+    %_f70 = scalar.fptosi %y0f : f32 to i32
+    %_f71 = index.cast %_f70 : i32 to index
+    %y0 = index.assume %_f71 [ge(%_f71, 0), lt(%_f71, %ha)] : index
+    %_f72 = scalar.fptosi %x0f : f32 to i32
+    %_f73 = index.cast %_f72 : i32 to index
+    %x0 = index.assume %_f73 [ge(%_f73, 0), lt(%_f73, %wa)] : index
+    %y1p = index.add %y0, %c1 : index
+    %x1p = index.add %x0, %c1 : index
+    %_f74 = index.cmp ult, %y1p, %ha : index
+    %_f75 = scf.select %_f74, %y1p, %hm1 : index
+    %y1 = index.assume %_f75 [ge(%_f75, 0), lt(%_f75, %ha)] : index
+    %_f76 = index.cmp ult, %x1p, %wa : index
+    %_f77 = scf.select %_f76, %x1p, %wm1 : index
+    %x1 = index.assume %_f77 [ge(%_f77, 0), lt(%_f77, %wa)] : index
+
+    %alpha = scf.if %use_raw_alpha -> (f32) {
+      %_f78 = view.load %iv[%y0, %x0, %c3] : view<[%ha]x[%wa]x4xi8> -> i8
+      %_f79 = scalar.extui %_f78 : i8 to i32
+      %a00 = scalar.uitofp %_f79 : i32 to f32
+      %_f80 = view.load %iv[%y0, %x1, %c3] : view<[%ha]x[%wa]x4xi8> -> i8
+      %_f81 = scalar.extui %_f80 : i8 to i32
+      %a01 = scalar.uitofp %_f81 : i32 to f32
+      %_f82 = view.load %iv[%y1, %x0, %c3] : view<[%ha]x[%wa]x4xi8> -> i8
+      %_f83 = scalar.extui %_f82 : i8 to i32
+      %a10 = scalar.uitofp %_f83 : i32 to f32
+      %_f84 = view.load %iv[%y1, %x1, %c3] : view<[%ha]x[%wa]x4xi8> -> i8
+      %_f85 = scalar.extui %_f84 : i8 to i32
+      %a11 = scalar.uitofp %_f85 : i32 to f32
+      %_f86 = scalar.mulf %a00, %w00 : f32
+      %_f87 = scalar.mulf %a01, %w01 : f32
+      %as0 = scalar.addf %_f86, %_f87 : f32
+      %_f88 = scalar.mulf %a10, %w10 : f32
+      %_f89 = scalar.mulf %a11, %w11 : f32
+      %as1 = scalar.addf %_f88, %_f89 : f32
+      %_f90 = scalar.addf %as0, %as1 : f32
+      %_f91 = scalar.mulf %_f90, %inv255 : f32
+      scf.yield %_f91 : f32
+    } else {
+      %_f92 = scalar.mulf %ny, %c1024f : f32
+      %_f93 = scalar.subf %_f92, %half : f32
+      %_f94 = scalar.maxnumf %_f93, %z0 : f32
+      %ay = scalar.minnumf %_f94, %c1023f : f32
+      %_f95 = scalar.mulf %nx, %c1024f : f32
+      %_f96 = scalar.subf %_f95, %half : f32
+      %_f97 = scalar.maxnumf %_f96, %z0 : f32
+      %ax = scalar.minnumf %_f97, %c1023f : f32
+      %ay0f = scalar.floorf %ay : f32
+      %ax0f = scalar.floorf %ax : f32
+      %aly = scalar.subf %ay, %ay0f : f32
+      %alx = scalar.subf %ax, %ax0f : f32
+      %_f98 = scalar.subf %one, %aly : f32
+      %_f99 = scalar.subf %one, %alx : f32
+      %aw00 = scalar.mulf %_f98, %_f99 : f32
+      %_f100 = scalar.subf %one, %aly : f32
+      %aw01 = scalar.mulf %_f100, %alx : f32
+      %_f101 = scalar.subf %one, %alx : f32
+      %aw10 = scalar.mulf %aly, %_f101 : f32
+      %aw11 = scalar.mulf %aly, %alx : f32
+      %_f102 = scalar.fptosi %ay0f : f32 to i32
+      %_f103 = index.cast %_f102 : i32 to index
+      %ay0 = index.assume %_f103 [ge(%_f103, 0), lt(%_f103, 1024)] : index
+      %_f104 = scalar.fptosi %ax0f : f32 to i32
+      %_f105 = index.cast %_f104 : i32 to index
+      %ax0 = index.assume %_f105 [ge(%_f105, 0), lt(%_f105, 1024)] : index
+      %ay1p = index.add %ay0, %c1 : index
+      %ax1p = index.add %ax0, %c1 : index
+      %_f106 = index.cmp ult, %ay1p, %c1024 : index
+      %_f107 = scf.select %_f106, %ay1p, %c1023 : index
+      %ay1 = index.assume %_f107 [ge(%_f107, 0), lt(%_f107, 1024)] : index
+      %_f108 = index.cmp ult, %ax1p, %c1024 : index
+      %_f109 = scf.select %_f108, %ax1p, %c1023 : index
+      %ax1 = index.assume %_f109 [ge(%_f109, 0), lt(%_f109, 1024)] : index
+      %_f110 = view.load %av[%ay0, %ax0] : view<1024x1024xf32> -> f32
+      %_f111 = scalar.mulf %_f110, %aw00 : f32
+      %_f112 = view.load %av[%ay0, %ax1] : view<1024x1024xf32> -> f32
+      %_f113 = scalar.mulf %_f112, %aw01 : f32
+      %bs0 = scalar.addf %_f111, %_f113 : f32
+      %_f114 = view.load %av[%ay1, %ax0] : view<1024x1024xf32> -> f32
+      %_f115 = scalar.mulf %_f114, %aw10 : f32
+      %_f116 = view.load %av[%ay1, %ax1] : view<1024x1024xf32> -> f32
+      %_f117 = scalar.mulf %_f116, %aw11 : f32
+      %bs1 = scalar.addf %_f115, %_f117 : f32
+      %_f118 = scalar.addf %bs0, %bs1 : f32
+      scf.yield %_f118 : f32
+    }
+
+    scf.for %ch = [%c0 to %c3 step %c1] unroll {
+      %_f119 = view.load %iv[%y0, %x0, %ch] : view<[%ha]x[%wa]x4xi8> -> i8
+      %_f120 = scalar.extui %_f119 : i8 to i32
+      %f00 = scalar.uitofp %_f120 : i32 to f32
+      %_f121 = view.load %iv[%y0, %x1, %ch] : view<[%ha]x[%wa]x4xi8> -> i8
+      %_f122 = scalar.extui %_f121 : i8 to i32
+      %f01 = scalar.uitofp %_f122 : i32 to f32
+      %_f123 = view.load %iv[%y1, %x0, %ch] : view<[%ha]x[%wa]x4xi8> -> i8
+      %_f124 = scalar.extui %_f123 : i8 to i32
+      %f10 = scalar.uitofp %_f124 : i32 to f32
+      %_f125 = view.load %iv[%y1, %x1, %ch] : view<[%ha]x[%wa]x4xi8> -> i8
+      %_f126 = scalar.extui %_f125 : i8 to i32
+      %f11 = scalar.uitofp %_f126 : i32 to f32
+      %_f127 = scalar.mulf %f00, %w00 : f32
+      %_f128 = scalar.mulf %f01, %w01 : f32
+      %s01 = scalar.addf %_f127, %_f128 : f32
+      %_f129 = scalar.mulf %f10, %w10 : f32
+      %_f130 = scalar.mulf %f11, %w11 : f32
+      %s23 = scalar.addf %_f129, %_f130 : f32
+      %_f131 = scalar.addf %s01, %s23 : f32
+      %rgb01 = scalar.mulf %_f131, %inv255 : f32
+      %_f132 = scalar.mulf %rgb01, %alpha : f32
+      %_f133 = scalar.maxnumf %_f132, %z0 : f32
+      %pm = scalar.minnumf %_f133, %one : f32
+      view.store %pm, %o01[%oy, %ox, %ch] : f32, view<[%sa]x[%sa]x3xf32>
+      %is_c0 = index.cmp eq, %ch, %c0 : index
+      %is_c1 = index.cmp eq, %ch, %c1 : index
+      %_f134 = scf.select %is_c1, %m1, %m2 : f32
+      %mn = scf.select %is_c0, %m0, %_f134 : f32
+      %_f135 = scf.select %is_c1, %is1, %is2 : f32
+      %isd = scf.select %is_c0, %is0, %_f135 : f32
+      %_f136 = scalar.subf %pm, %mn : f32
+      %nrm = scalar.mulf %_f136, %isd : f32
+      view.store %nrm, %onm[%oy, %ox, %ch] : f32, view<[%sa]x[%sa]x3xf32>
+    }
+  }
+  kernel.return
+}
+
+// ============================================================================
+// 3. Fast [0,1] -> ImageNet-norm conversion for cached 1024x1024x3 views
+// ============================================================================
+kernel.def target(@t3d_wave32) @p3d_mv_img01_to_norm(%grid_p: index) {
+  %c1 = index.constant 1 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%grid_p, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%npix: index, %grid_p: index, %img_01: buffer, %img_norm: buffer) {
+  %origin = index.constant 0 : offset
+  %c256 = index.constant 256 : index
+  %np = index.assume %npix [ge(%npix, 1), le(%npix, 1048576)] : index
+  %gp = index.assume %grid_p [ge(%grid_p, 1)] : index
+  %iv = buffer.view %img_01[%origin] : buffer -> view<[%np]x3xf32>
+  %ov = buffer.view %img_norm[%origin] : buffer -> view<[%np]x3xf32>
+  %wg = kernel.workgroup.id<x> : index
+  %tid_r = kernel.workitem.id<x> : index
+  %tid = index.assume %tid_r [ge(%tid_r, 0), lt(%tid_r, 256)] : index
+  %stride = index.mul %gp, %c256 : index
+  %start = index.madd %wg, %c256, %tid : index
+  %m0 = scalar.constant 0.485 : f32
+  %m1 = scalar.constant 0.456 : f32
+  %m2 = scalar.constant 0.406 : f32
+  %is0 = scalar.constant 4.366812227074235 : f32
+  %is1 = scalar.constant 4.464285714285714 : f32
+  %is2 = scalar.constant 4.444444444444445 : f32
+  scf.for %p = [%start to %np step %stride] {
+    %pa = index.assume %p [ge(%p, 0), lt(%p, %np)] : index
+    %_f137 = view.load %iv[%pa, 0] : view<[%np]x3xf32> -> f32
+    %_f138 = scalar.subf %_f137, %m0 : f32
+    %_f139 = scalar.mulf %_f138, %is0 : f32
+    view.store %_f139, %ov[%pa, 0] : f32, view<[%np]x3xf32>
+    %_f140 = view.load %iv[%pa, 1] : view<[%np]x3xf32> -> f32
+    %_f141 = scalar.subf %_f140, %m1 : f32
+    %_f142 = scalar.mulf %_f141, %is1 : f32
+    view.store %_f142, %ov[%pa, 1] : f32, view<[%np]x3xf32>
+    %_f143 = view.load %iv[%pa, 2] : view<[%np]x3xf32> -> f32
+    %_f144 = scalar.subf %_f143, %m2 : f32
+    %_f145 = scalar.mulf %_f144, %is2 : f32
+    view.store %_f145, %ov[%pa, 2] : f32, view<[%np]x3xf32>
+  }
+  kernel.return
+}
+
+// ============================================================================
+// 4. Vectorized F32 Slice Copy (all[view_idx] <-> cur) & F32 Zero
+// ============================================================================
+kernel.def target(@t3d_wave32) @p3d_mv_copy_f32_slice(%grid_w: index) {
+  %c1 = index.constant 1 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%grid_w, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%view_idx: index, %slice_elems: index, %grid_w: index, %to_all: i1, %all_buf: buffer, %cur_buf: buffer) {
+  %origin = index.constant 0 : offset
+  %c4 = index.constant 4 : index
+  %c256 = index.constant 256 : index
+  %v = index.assume %view_idx [ge(%view_idx, 0), lt(%view_idx, 8)] : index
+  %ne = index.assume %slice_elems [ge(%slice_elems, 4), multiple_of(%slice_elems, 4)] : index
+  %gw = index.assume %grid_w [ge(%grid_w, 1)] : index
+  %av = buffer.view %all_buf[%origin] : buffer -> view<8x[%ne]xf32>
+  %cv = buffer.view %cur_buf[%origin] : buffer -> view<[%ne]xf32>
+  %wg = kernel.workgroup.id<x> : index
+  %tid_r = kernel.workitem.id<x> : index
+  %tid = index.assume %tid_r [ge(%tid_r, 0), lt(%tid_r, 256)] : index
+  %n4 = index.div %ne, %c4 : index
+  %stride = index.mul %gw, %c256 : index
+  %start = index.madd %wg, %c256, %tid : index
+  scf.for %i = [%start to %n4 step %stride] {
+    %_f146 = index.mul %i, %c4 : index
+    %idx = index.assume %_f146 [ge(%_f146, 0), lt(%_f146, %ne)] : index
+    scf.if %to_all {
+      %val = vector.load %cv[%idx] : view<[%ne]xf32> -> vector<4xf32>
+      vector.store %val, %av[%v, %idx] : vector<4xf32>, view<8x[%ne]xf32>
+    } else {
+      %val = vector.load %av[%v, %idx] : view<8x[%ne]xf32> -> vector<4xf32>
+      vector.store %val, %cv[%idx] : vector<4xf32>, view<[%ne]xf32>
+    }
+  }
+  kernel.return
+}
+
+kernel.def target(@t3d_wave32) @p3d_mv_zero_f32(%grid_w: index) {
+  %c1 = index.constant 1 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%grid_w, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%n_elems: index, %grid_w: index, %buf: buffer) {
+  %origin = index.constant 0 : offset
+  %c4 = index.constant 4 : index
+  %c256 = index.constant 256 : index
+  %ne = index.assume %n_elems [ge(%n_elems, 4), multiple_of(%n_elems, 4)] : index
+  %gw = index.assume %grid_w [ge(%grid_w, 1)] : index
+  %bv = buffer.view %buf[%origin] : buffer -> view<[%ne]xf32>
+  %wg = kernel.workgroup.id<x> : index
+  %tid_r = kernel.workitem.id<x> : index
+  %tid = index.assume %tid_r [ge(%tid_r, 0), lt(%tid_r, 256)] : index
+  %n4 = index.div %ne, %c4 : index
+  %stride = index.mul %gw, %c256 : index
+  %start = index.madd %wg, %c256, %tid : index
+  %zv = vector.splatf 0.0 : vector<4xf32>
+  scf.for %i = [%start to %n4 step %stride] {
+    %_f147 = index.mul %i, %c4 : index
+    %idx = index.assume %_f147 [ge(%_f147, 0), lt(%_f147, %ne)] : index
+    vector.store %zv, %bv[%idx] : vector<4xf32>, view<[%ne]xf32>
+  }
+  kernel.return
+}
+
+// ============================================================================
+// 5. Global Token (5 x 1024) View Accumulation & BF16 Finalization (padded to 128 rows)
+// ============================================================================
+kernel.def target(@t3d_wave32) @p3d_mv_accum_global() {
+  %c5 = index.constant 5 : index
+  %c1 = index.constant 1 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%c5, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%dino_f32: buffer, %z_global_acc: buffer) {
+  %origin = index.constant 0 : offset
+  %c4 = index.constant 4 : index
+  %tok_r = kernel.workgroup.id<x> : index
+  %tok = index.assume %tok_r [ge(%tok_r, 0), lt(%tok_r, 5)] : index
+  %tid_r = kernel.workitem.id<x> : index
+  %tid = index.assume %tid_r [ge(%tid_r, 0), lt(%tid_r, 256)] : index
+  %col = index.mul %tid, %c4 : index
+  %dv = buffer.view %dino_f32[%origin] : buffer -> view<5x1024xf32>
+  %av = buffer.view %z_global_acc[%origin] : buffer -> view<5x1024xf32>
+  %cur = vector.load %av[%tok, %col] : view<5x1024xf32> -> vector<4xf32>
+  %add = vector.load %dv[%tok, %col] : view<5x1024xf32> -> vector<4xf32>
+  %sum = vector.addf %cur, %add : vector<4xf32>
+  vector.store %sum, %av[%tok, %col] : vector<4xf32>, view<5x1024xf32>
+  kernel.return
+}
+
+kernel.def target(@t3d_wave32) @p3d_mv_finalize_global_bf16() {
+  %c128 = index.constant 128 : index
+  %c1 = index.constant 1 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%c128, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%view_count: index, %z_global_acc: buffer, %cond_bf16: buffer) {
+  %origin = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c5 = index.constant 5 : index
+  %c256 = index.constant 256 : index
+  %row_r = kernel.workgroup.id<x> : index
+  %row = index.assume %row_r [ge(%row_r, 0), lt(%row_r, 128)] : index
+  %tid_r = kernel.workitem.id<x> : index
+  %tid = index.assume %tid_r [ge(%tid_r, 0), lt(%tid_r, 256)] : index
+  %av = buffer.view %z_global_acc[%origin] : buffer -> view<5x1024xf32>
+  %ov = buffer.view %cond_bf16[%origin] : buffer -> view<128x1024xbf16>
+  %_f148 = scalar.constant 1.0 : f32
+  %_f149 = index.cast %view_count : index to i32
+  %_f150 = scalar.uitofp %_f149 : i32 to f32
+  %inv_v = scalar.divf %_f148, %_f150 : f32
+  %_f151 = scalar.constant 0.0 : f32
+  %z_bf = scalar.fptrunc %_f151 : f32 to bf16
+  %is_valid = index.cmp ult, %row, %c5 : index
+  scf.for %rep = [%c0 to %c4 step %c1] unroll {
+    %_f152 = index.madd %rep, %c256, %tid : index
+    %c = index.assume %_f152 [ge(%_f152, 0), lt(%_f152, 1024)] : index
+    scf.if %is_valid {
+      %ra = index.assume %row [ge(%row, 0), lt(%row, 5)] : index
+      %_f153 = view.load %av[%ra, %c] : view<5x1024xf32> -> f32
+      %val = scalar.mulf %_f153, %inv_v : f32
+      %_f154 = scalar.fptrunc %val : f32 to bf16
+      view.store %_f154, %ov[%row, %c] : bf16, view<128x1024xbf16>
+    } else {
+      view.store %z_bf, %ov[%row, %c] : bf16, view<128x1024xbf16>
+    }
+  }
+  kernel.return
+}
+
+// ============================================================================
+// 6. Exact ProjGridMV Streaming Accumulator:
+//    Projects 3D grid (dense 16^3 or sparse coords) through view v's inv_calc_mat
+//    (inv(F @ inv(C_0) @ C_v)) stored in req_buf[64 + v*192 + 64], samples LR (and HR
+//    when !is_dense16), and ADDS into proj_acc_f32!
+// ============================================================================
+kernel.def target(@t3d_wave32) @p3d_proj_grid_mv_accum(%grid_m: index) {
+  %c1 = index.constant 1 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%grid_m, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%view_idx: index, %rows_cap: index, %grid_res: index, %img_res: index, %lr_s: index, %hr_s: index, %grid_m: index, %is_dense16: i1, %use_meta: i1, %meta_slot: index, %use_f1024: i1, %req_buf: buffer, %meta_buf: buffer, %coords_i32: buffer, %dinov3_f32: buffer, %hr_f32: buffer, %proj_acc_f32: buffer) {
+  %origin = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c5 = index.constant 5 : index
+  %c16 = index.constant 16 : index
+  %c256 = index.constant 256 : index
+  %c1024 = index.constant 1024 : index
+
+  %v = index.assume %view_idx [ge(%view_idx, 0), lt(%view_idx, 8)] : index
+  %rcap = index.assume %rows_cap [ge(%rows_cap, 1), le(%rows_cap, 65536)] : index
+  %gr = index.assume %grid_res [ge(%grid_res, 2), le(%grid_res, 64)] : index
+  %lrs = index.assume %lr_s [ge(%lr_s, 16), le(%lr_s, 64)] : index
+  %hrs = index.assume %hr_s [ge(%hr_s, 16), le(%hr_s, 1024)] : index
+  %gm = index.assume %grid_m [ge(%grid_m, 1)] : index
+  %ms = index.assume %meta_slot [ge(%meta_slot, 0), lt(%meta_slot, 32)] : index
+  %mv = buffer.view %meta_buf[%origin] : buffer -> view<32xi32>
+  %n_valid = scf.if %use_meta -> (index) {
+    %_f155 = view.load %mv[%ms] : view<32xi32> -> i32
+    %nx = index.cast %_f155 : i32 to index
+    %_f156 = index.cmp ule, %nx, %rcap : index
+    %_f157 = scf.select %_f156, %nx, %rcap : index
+    scf.yield %_f157 : index
+  } else {
+    scf.yield %rcap : index
+  }
+
+  // Load per-view intrinsics & inv_calc_mat from req_buf[64 + v * 192]
+  %o80 = index.constant 80 : offset
+  %o192 = index.constant 192 : offset
+  %_f158 = index.scale %v, %o192 : index, offset -> offset
+  %voff = index.add %o80, %_f158 : offset
+  %vm_f32 = buffer.view %req_buf[%voff] : buffer -> view<48xf32>
+  // offset +40 -> f32[10] = mesh_scale, +44 -> f32[11] = f_px_512, +48 -> f32[12] = f_px_1024
+  // offset +64 -> f32[16..27] = first 3 rows of inv_calc_mat (row-major)
+  %mesh_scale = view.load %vm_f32[10] : view<48xf32> -> f32
+  %_f159 = view.load %vm_f32[12] : view<48xf32> -> f32
+  %_f160 = view.load %vm_f32[11] : view<48xf32> -> f32
+  %f_px = scf.select %use_f1024, %_f159, %_f160 : f32
+  %m00 = view.load %vm_f32[16] : view<48xf32> -> f32
+  %m01 = view.load %vm_f32[17] : view<48xf32> -> f32
+  %m02 = view.load %vm_f32[18] : view<48xf32> -> f32
+  %m03 = view.load %vm_f32[19] : view<48xf32> -> f32
+  %m10 = view.load %vm_f32[20] : view<48xf32> -> f32
+  %m11 = view.load %vm_f32[21] : view<48xf32> -> f32
+  %m12 = view.load %vm_f32[22] : view<48xf32> -> f32
+  %m13 = view.load %vm_f32[23] : view<48xf32> -> f32
+  %m20 = view.load %vm_f32[24] : view<48xf32> -> f32
+  %m21 = view.load %vm_f32[25] : view<48xf32> -> f32
+  %m22 = view.load %vm_f32[26] : view<48xf32> -> f32
+  %m23 = view.load %vm_f32[27] : view<48xf32> -> f32
+
+  %coordv = buffer.view %coords_i32[%origin] : buffer -> view<[%rcap]x3xi32>
+  %_f161 = index.mul %lrs, %lrs : index
+  %ntok_lr = index.add %_f161, %c5 : index
+  %lrv = buffer.view %dinov3_f32[%origin] : buffer -> view<[%ntok_lr]x1024xf32>
+  %hrv = buffer.view %hr_f32[%origin] : buffer -> view<[%hrs]x[%hrs]x1024xf32>
+  %_f162 = index.constant 2048 : index
+  %out_dim = scf.select %is_dense16, %c1024, %_f162 : index
+  %av = buffer.view %proj_acc_f32[%origin] : buffer -> view<[%rcap]x[%out_dim]xf32>
+
+  %wg = kernel.workgroup.id<x> : index
+  %tid_r = kernel.workitem.id<x> : index
+  %tid = index.assume %tid_r [ge(%tid_r, 0), lt(%tid_r, 256)] : index
+
+  %half = scalar.constant 0.5 : f32
+  %one = scalar.constant 1.0 : f32
+  %two = scalar.constant 2.0 : f32
+  %z0 = scalar.constant 0.0 : f32
+  %eps = scalar.constant 1.0e-08 : f32
+  %w_scale = scalar.divf %half, %mesh_scale : f32
+  %_f163 = index.sub %gr, %c1 : index
+  %_f164 = index.cast %_f163 : index to i32
+  %grm1f = scalar.uitofp %_f164 : i32 to f32
+  %_f165 = index.cast %img_res : index to i32
+  %imf = scalar.uitofp %_f165 : i32 to f32
+  %im_half = scalar.mulf %imf, %half : f32
+  %_f166 = index.cast %lrs : index to i32
+  %lrsf = scalar.uitofp %_f166 : i32 to f32
+  %_f167 = index.cast %hrs : index to i32
+  %hrsf = scalar.uitofp %_f167 : i32 to f32
+  %lrm1f = scalar.subf %lrsf, %one : f32
+  %hrm1f = scalar.subf %hrsf, %one : f32
+  %lrm1 = index.sub %lrs, %c1 : index
+  %hrm1 = index.sub %hrs, %c1 : index
+
+  scf.for %row = [%wg to %n_valid step %gm] {
+    %row_a = index.assume %row [ge(%row, 0), lt(%row, %rcap)] : index
+    %px, %py, %pz = scf.if %is_dense16 -> (f32, f32, f32) {
+      %ix = index.div %row_a, %c256 : index
+      %rem = index.rem %row_a, %c256 : index
+      %iy = index.div %rem, %c16 : index
+      %iz = index.rem %rem, %c16 : index
+      %_f168 = index.cast %ix : index to i32
+      %_f169 = scalar.uitofp %_f168 : i32 to f32
+      %_f170 = scalar.divf %_f169, %grm1f : f32
+      %_f171 = scalar.mulf %_f170, %two : f32
+      %fx = scalar.subf %_f171, %one : f32
+      %_f172 = index.cast %iy : index to i32
+      %_f173 = scalar.uitofp %_f172 : i32 to f32
+      %_f174 = scalar.divf %_f173, %grm1f : f32
+      %_f175 = scalar.mulf %_f174, %two : f32
+      %fy = scalar.subf %_f175, %one : f32
+      %_f176 = index.cast %iz : index to i32
+      %_f177 = scalar.uitofp %_f176 : i32 to f32
+      %_f178 = scalar.divf %_f177, %grm1f : f32
+      %_f179 = scalar.mulf %_f178, %two : f32
+      %fz = scalar.subf %_f179, %one : f32
+      scf.yield %fx, %fy, %fz : f32, f32, f32
+    } else {
+      %_f180 = view.load %coordv[%row_a, 0] : view<[%rcap]x3xi32> -> i32
+      %_f181 = scalar.sitofp %_f180 : i32 to f32
+      %_f182 = scalar.divf %_f181, %grm1f : f32
+      %_f183 = scalar.mulf %_f182, %two : f32
+      %fx = scalar.subf %_f183, %one : f32
+      %_f184 = view.load %coordv[%row_a, 1] : view<[%rcap]x3xi32> -> i32
+      %_f185 = scalar.sitofp %_f184 : i32 to f32
+      %_f186 = scalar.divf %_f185, %grm1f : f32
+      %_f187 = scalar.mulf %_f186, %two : f32
+      %fy = scalar.subf %_f187, %one : f32
+      %_f188 = view.load %coordv[%row_a, 2] : view<[%rcap]x3xi32> -> i32
+      %_f189 = scalar.sitofp %_f188 : i32 to f32
+      %_f190 = scalar.divf %_f189, %grm1f : f32
+      %_f191 = scalar.mulf %_f190, %two : f32
+      %fz = scalar.subf %_f191, %one : f32
+      scf.yield %fx, %fy, %fz : f32, f32, f32
+    }
+    // Blender world coords: p_world = (px, -pz, py) * (0.5 / mesh_scale)
+    %xw = scalar.mulf %px, %w_scale : f32
+    %_f192 = scalar.negf %pz : f32
+    %yw = scalar.mulf %_f192, %w_scale : f32
+    %zw = scalar.mulf %py, %w_scale : f32
+
+    // Relative camera coords: p_cam = inv_calc_mat * [xw, yw, zw, 1]^T
+    %_f193 = scalar.mulf %m00, %xw : f32
+    %_f194 = scalar.mulf %m01, %yw : f32
+    %_f195 = scalar.addf %_f193, %_f194 : f32
+    %_f196 = scalar.mulf %m02, %zw : f32
+    %_f197 = scalar.addf %_f196, %m03 : f32
+    %xc = scalar.addf %_f195, %_f197 : f32
+    %_f198 = scalar.mulf %m10, %xw : f32
+    %_f199 = scalar.mulf %m11, %yw : f32
+    %_f200 = scalar.addf %_f198, %_f199 : f32
+    %_f201 = scalar.mulf %m12, %zw : f32
+    %_f202 = scalar.addf %_f201, %m13 : f32
+    %yc = scalar.addf %_f200, %_f202 : f32
+    %_f203 = scalar.mulf %m20, %xw : f32
+    %_f204 = scalar.mulf %m21, %yw : f32
+    %_f205 = scalar.addf %_f203, %_f204 : f32
+    %_f206 = scalar.mulf %m22, %zw : f32
+    %_f207 = scalar.addf %_f206, %m23 : f32
+    %zc = scalar.addf %_f205, %_f207 : f32
+    %_f208 = scalar.negf %zc : f32
+    %neg_zc = scalar.addf %_f208, %eps : f32
+
+    %_f209 = scalar.mulf %f_px, %xc : f32
+    %_f210 = scalar.divf %_f209, %neg_zc : f32
+    %x_px = scalar.addf %_f210, %im_half : f32
+    %_f211 = scalar.negf %f_px : f32
+    %_f212 = scalar.mulf %_f211, %yc : f32
+    %_f213 = scalar.divf %_f212, %neg_zc : f32
+    %y_px = scalar.addf %_f213, %im_half : f32
+    %_f214 = scalar.addf %x_px, %half : f32
+    %un = scalar.divf %_f214, %imf : f32
+    %_f215 = scalar.addf %y_px, %half : f32
+    %vn = scalar.divf %_f215, %imf : f32
+
+    // Sample LR [lrs, lrs, 1024] (border clamped) and accumulate into proj_acc_f32
+    %_f216 = scalar.mulf %un, %lrsf : f32
+    %_f217 = scalar.subf %_f216, %half : f32
+    %_f218 = scalar.maxnumf %_f217, %z0 : f32
+    %lfx = scalar.minnumf %_f218, %lrm1f : f32
+    %_f219 = scalar.mulf %vn, %lrsf : f32
+    %_f220 = scalar.subf %_f219, %half : f32
+    %_f221 = scalar.maxnumf %_f220, %z0 : f32
+    %lfy = scalar.minnumf %_f221, %lrm1f : f32
+    %lx0f = scalar.floorf %lfx : f32
+    %ly0f = scalar.floorf %lfy : f32
+    %llx = scalar.subf %lfx, %lx0f : f32
+    %lly = scalar.subf %lfy, %ly0f : f32
+    %_f222 = scalar.fptosi %lx0f : f32 to i32
+    %_f223 = index.cast %_f222 : i32 to index
+    %lx0 = index.assume %_f223 [ge(%_f223, 0), lt(%_f223, %lrs)] : index
+    %_f224 = scalar.fptosi %ly0f : f32 to i32
+    %_f225 = index.cast %_f224 : i32 to index
+    %ly0 = index.assume %_f225 [ge(%_f225, 0), lt(%_f225, %lrs)] : index
+    %lx1p = index.add %lx0, %c1 : index
+    %ly1p = index.add %ly0, %c1 : index
+    %_f226 = index.cmp ult, %lx1p, %lrs : index
+    %_f227 = scf.select %_f226, %lx1p, %lrm1 : index
+    %lx1 = index.assume %_f227 [ge(%_f227, 0), lt(%_f227, %lrs)] : index
+    %_f228 = index.cmp ult, %ly1p, %lrs : index
+    %_f229 = scf.select %_f228, %ly1p, %lrm1 : index
+    %ly1 = index.assume %_f229 [ge(%_f229, 0), lt(%_f229, %lrs)] : index
+    %_f230 = index.madd %ly0, %lrs, %lx0 : index
+    %_f231 = index.add %c5, %_f230 : index
+    %lt00 = index.assume %_f231 [ge(%_f231, 0), lt(%_f231, %ntok_lr)] : index
+    %_f232 = index.madd %ly0, %lrs, %lx1 : index
+    %_f233 = index.add %c5, %_f232 : index
+    %lt01 = index.assume %_f233 [ge(%_f233, 0), lt(%_f233, %ntok_lr)] : index
+    %_f234 = index.madd %ly1, %lrs, %lx0 : index
+    %_f235 = index.add %c5, %_f234 : index
+    %lt10 = index.assume %_f235 [ge(%_f235, 0), lt(%_f235, %ntok_lr)] : index
+    %_f236 = index.madd %ly1, %lrs, %lx1 : index
+    %_f237 = index.add %c5, %_f236 : index
+    %lt11 = index.assume %_f237 [ge(%_f237, 0), lt(%_f237, %ntok_lr)] : index
+    %_f238 = scalar.subf %one, %lly : f32
+    %_f239 = scalar.subf %one, %llx : f32
+    %lw00 = scalar.mulf %_f238, %_f239 : f32
+    %_f240 = scalar.subf %one, %lly : f32
+    %lw01 = scalar.mulf %_f240, %llx : f32
+    %_f241 = scalar.subf %one, %llx : f32
+    %lw10 = scalar.mulf %lly, %_f241 : f32
+    %lw11 = scalar.mulf %lly, %llx : f32
+
+    scf.for %rep = [%c0 to %c4 step %c1] unroll {
+      %_f242 = index.madd %rep, %c256, %tid : index
+      %c = index.assume %_f242 [ge(%_f242, 0), lt(%_f242, 1024), lt(%_f242, %out_dim)] : index
+      %_f243 = view.load %lrv[%lt00, %c] : view<[%ntok_lr]x1024xf32> -> f32
+      %_f244 = scalar.mulf %_f243, %lw00 : f32
+      %_f245 = view.load %lrv[%lt01, %c] : view<[%ntok_lr]x1024xf32> -> f32
+      %_f246 = scalar.mulf %_f245, %lw01 : f32
+      %_f247 = scalar.addf %_f244, %_f246 : f32
+      %_f248 = view.load %lrv[%lt10, %c] : view<[%ntok_lr]x1024xf32> -> f32
+      %_f249 = scalar.mulf %_f248, %lw10 : f32
+      %_f250 = view.load %lrv[%lt11, %c] : view<[%ntok_lr]x1024xf32> -> f32
+      %_f251 = scalar.mulf %_f250, %lw11 : f32
+      %_f252 = scalar.addf %_f249, %_f251 : f32
+      %val = scalar.addf %_f247, %_f252 : f32
+      %prev = view.load %av[%row_a, %c] : view<[%rcap]x[%out_dim]xf32> -> f32
+      %_f253 = scalar.addf %prev, %val : f32
+      view.store %_f253, %av[%row_a, %c] : f32, view<[%rcap]x[%out_dim]xf32>
+    }
+
+    %_f254 = scalar.constant true : i1
+    %do_hr = scalar.xori %is_dense16, %_f254 : i1
+    scf.if %do_hr {
+      %_f255 = scalar.mulf %un, %hrsf : f32
+      %_f256 = scalar.subf %_f255, %half : f32
+      %_f257 = scalar.maxnumf %_f256, %z0 : f32
+      %hfx = scalar.minnumf %_f257, %hrm1f : f32
+      %_f258 = scalar.mulf %vn, %hrsf : f32
+      %_f259 = scalar.subf %_f258, %half : f32
+      %_f260 = scalar.maxnumf %_f259, %z0 : f32
+      %hfy = scalar.minnumf %_f260, %hrm1f : f32
+      %hx0f = scalar.floorf %hfx : f32
+      %hy0f = scalar.floorf %hfy : f32
+      %hlx = scalar.subf %hfx, %hx0f : f32
+      %hly = scalar.subf %hfy, %hy0f : f32
+      %_f261 = scalar.fptosi %hx0f : f32 to i32
+      %_f262 = index.cast %_f261 : i32 to index
+      %hx0 = index.assume %_f262 [ge(%_f262, 0), lt(%_f262, %hrs)] : index
+      %_f263 = scalar.fptosi %hy0f : f32 to i32
+      %_f264 = index.cast %_f263 : i32 to index
+      %hy0 = index.assume %_f264 [ge(%_f264, 0), lt(%_f264, %hrs)] : index
+      %hx1p = index.add %hx0, %c1 : index
+      %hy1p = index.add %hy0, %c1 : index
+      %_f265 = index.cmp ult, %hx1p, %hrs : index
+      %_f266 = scf.select %_f265, %hx1p, %hrm1 : index
+      %hx1 = index.assume %_f266 [ge(%_f266, 0), lt(%_f266, %hrs)] : index
+      %_f267 = index.cmp ult, %hy1p, %hrs : index
+      %_f268 = scf.select %_f267, %hy1p, %hrm1 : index
+      %hy1 = index.assume %_f268 [ge(%_f268, 0), lt(%_f268, %hrs)] : index
+      %_f269 = scalar.subf %one, %hly : f32
+      %_f270 = scalar.subf %one, %hlx : f32
+      %hw00 = scalar.mulf %_f269, %_f270 : f32
+      %_f271 = scalar.subf %one, %hly : f32
+      %hw01 = scalar.mulf %_f271, %hlx : f32
+      %_f272 = scalar.subf %one, %hlx : f32
+      %hw10 = scalar.mulf %hly, %_f272 : f32
+      %hw11 = scalar.mulf %hly, %hlx : f32
+      scf.for %rep = [%c0 to %c4 step %c1] unroll {
+        %_f273 = index.madd %rep, %c256, %tid : index
+        %c = index.assume %_f273 [ge(%_f273, 0), lt(%_f273, 1024)] : index
+        %_f274 = index.add %c, %c1024 : index
+        %co = index.assume %_f274 [ge(%_f274, 0), lt(%_f274, %out_dim)] : index
+        %_f275 = view.load %hrv[%hy0, %hx0, %c] : view<[%hrs]x[%hrs]x1024xf32> -> f32
+        %_f276 = scalar.mulf %_f275, %hw00 : f32
+        %_f277 = view.load %hrv[%hy0, %hx1, %c] : view<[%hrs]x[%hrs]x1024xf32> -> f32
+        %_f278 = scalar.mulf %_f277, %hw01 : f32
+        %_f279 = scalar.addf %_f276, %_f278 : f32
+        %_f280 = view.load %hrv[%hy1, %hx0, %c] : view<[%hrs]x[%hrs]x1024xf32> -> f32
+        %_f281 = scalar.mulf %_f280, %hw10 : f32
+        %_f282 = view.load %hrv[%hy1, %hx1, %c] : view<[%hrs]x[%hrs]x1024xf32> -> f32
+        %_f283 = scalar.mulf %_f282, %hw11 : f32
+        %_f284 = scalar.addf %_f281, %_f283 : f32
+        %val = scalar.addf %_f279, %_f284 : f32
+        %prev = view.load %av[%row_a, %co] : view<[%rcap]x[%out_dim]xf32> -> f32
+        %_f285 = scalar.addf %prev, %val : f32
+        view.store %_f285, %av[%row_a, %co] : f32, view<[%rcap]x[%out_dim]xf32>
+      }
+    }
+  }
+  kernel.return
+}
+
+// ============================================================================
+// 7. Finalize accumulated F32 projection -> divide by V -> BF16
+// ============================================================================
+kernel.def target(@t3d_wave32) @p3d_mv_finalize_proj_bf16(%grid_m: index) {
+  %c1 = index.constant 1 : index
+  %th = index.constant 256 : index
+  kernel.launch.config workgroups(%grid_m, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%rows_cap: index, %cols: index, %view_count: index, %grid_m: index, %use_meta: i1, %meta_slot: index, %meta_buf: buffer, %proj_acc_f32: buffer, %proj_bf16: buffer) {
+  %origin = index.constant 0 : offset
+  %c256 = index.constant 256 : index
+  %rcap = index.assume %rows_cap [ge(%rows_cap, 1), le(%rows_cap, 65536)] : index
+  %ca = index.assume %cols [ge(%cols, 256), le(%cols, 2048)] : index
+  %gm = index.assume %grid_m [ge(%grid_m, 1)] : index
+  %ms = index.assume %meta_slot [ge(%meta_slot, 0), lt(%meta_slot, 32)] : index
+  %mv = buffer.view %meta_buf[%origin] : buffer -> view<32xi32>
+  %n_valid = scf.if %use_meta -> (index) {
+    %_f286 = view.load %mv[%ms] : view<32xi32> -> i32
+    %nx = index.cast %_f286 : i32 to index
+    %_f287 = index.cmp ule, %nx, %rcap : index
+    %_f288 = scf.select %_f287, %nx, %rcap : index
+    scf.yield %_f288 : index
+  } else {
+    scf.yield %rcap : index
+  }
+  %av = buffer.view %proj_acc_f32[%origin] : buffer -> view<[%rcap]x[%ca]xf32>
+  %ov = buffer.view %proj_bf16[%origin] : buffer -> view<[%rcap]x[%ca]xbf16>
+  %wg = kernel.workgroup.id<x> : index
+  %tid_r = kernel.workitem.id<x> : index
+  %tid = index.assume %tid_r [ge(%tid_r, 0), lt(%tid_r, 256)] : index
+  %_f289 = scalar.constant 1.0 : f32
+  %_f290 = index.cast %view_count : index to i32
+  %_f291 = scalar.uitofp %_f290 : i32 to f32
+  %inv_v = scalar.divf %_f289, %_f291 : f32
+
+  scf.for %row = [%wg to %n_valid step %gm] {
+    %row_a = index.assume %row [ge(%row, 0), lt(%row, %rcap)] : index
+    scf.for %c = [%tid to %ca step %c256] {
+      %c_a = index.assume %c [ge(%c, 0), lt(%c, %ca)] : index
+      %_f292 = view.load %av[%row_a, %c_a] : view<[%rcap]x[%ca]xf32> -> f32
+      %val = scalar.mulf %_f292, %inv_v : f32
+      %_f293 = scalar.fptrunc %val : f32 to bf16
+      view.store %_f293, %ov[%row_a, %c_a] : bf16, view<[%rcap]x[%ca]xbf16>
+    }
+  }
+  kernel.return
+}
+
+// ============================================================================
+// 8. Per-View Multi-View Preprocess Command (Alpha-only BiRefNet, NO crop/rescale)
+// ============================================================================
+command.def public @p3d_mv_preprocess_view(%view_idx: index, %run_birefnet: i1, %need_1024: i1) launch(%w_biref: buffer, %req_buf: buffer, %input_rgba: buffer, %img_512_01: buffer, %img_512_norm: buffer, %img_1024_01: buffer, %img_1024_norm: buffer) {
+  %yes = scalar.constant true : i1
+  %c512 = index.constant 512 : index
+  %c1024 = index.constant 1024 : index
+  %gp = index.constant 1024 : index
+  %b_in1024 = index.constant 12582912 : offset
+  %b_a1024 = index.constant 4194304 : offset
+  %x_in = buffer.alloca<global> align(256) %b_in1024 : buffer
+  %alpha_1024 = buffer.alloca<global> align(256) %b_a1024 : buffer
+  %use_raw_alpha = scalar.xori %run_birefnet, %yes : i1
+  scf.if %run_birefnet {
+    kernel.launch @p3d_mv_rgba_to_1024(%view_idx, %req_buf, %input_rgba, %x_in, %alpha_1024) : (index, buffer, buffer, buffer, buffer)
+    command.launch @t3d_birefnet_predict_alpha(%w_biref, %x_in, %alpha_1024) : (buffer, buffer, buffer)
+  }
+  kernel.launch @p3d_mv_premul_resize_norm[%gp](%view_idx, %c512, %gp, %use_raw_alpha, %req_buf, %input_rgba, %alpha_1024, %img_512_01, %img_512_norm) : [index](index, index, index, i1, buffer, buffer, buffer, buffer, buffer)
+  scf.if %need_1024 {
+    kernel.launch @p3d_mv_premul_resize_norm[%gp](%view_idx, %c1024, %gp, %use_raw_alpha, %req_buf, %input_rgba, %alpha_1024, %img_1024_01, %img_1024_norm) : [index](index, index, index, i1, buffer, buffer, buffer, buffer, buffer)
+  }
+  command.return
+}
