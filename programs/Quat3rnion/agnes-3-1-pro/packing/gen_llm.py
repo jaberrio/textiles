@@ -334,6 +334,7 @@ def emit_target_body(lines, is_verify: bool):
         ("hc_down", "%T", 1280),
         ("hc_up", "%T" if is_verify else "%hc_up_alloc", 40960),
         ("hc_inj", "%T", 16),
+        ("mlp_inj", "%T", 16),
         ("blk_in", "%T", 10240),
         ("blk_out", "%T", 10240),
         ("tmp_a", "%T", 49152),
@@ -418,6 +419,8 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  %idx_nbk64 = buffer.alloca<global> align(256) %sz_idx_cnt : buffer")
         lines.append("  %idx_nfb = buffer.alloca<global> align(256) %sz_idx_cnt : buffer")
         lines.append("  %idx_ns4 = buffer.alloca<global> align(256) %sz_idx_cnt : buffer")
+        lines.append("  %idx_npack = buffer.alloca<global> align(256) %sz_idx_cnt : buffer")
+        lines.append("  %idx_nuse = buffer.alloca<global> align(256) %sz_idx_cnt : buffer")
     lines.append("")
 
     lines.append('  %emb_w = command.parameter %weights, "embed_tokens.weight" : view<1271398400xi8>')
@@ -433,7 +436,7 @@ def emit_target_body(lines, is_verify: bool):
     lines.append("  kernel.launch @agnes_build_desc[%T](%T, %S, %metadata, %tokens, %desc, %mrope) : [index](index, index, buffer, buffer, buffer, buffer)")
     if not is_verify:
         lines.append("  scf.if %use_wmma {")
-        lines.append("    kernel.launch @agnes_qsa_idx_plan_s4[](%T, %S, %metadata, %idx_meta, %idx_ncblk, %idx_nbk64, %idx_nfb, %idx_ns4) : [](index, index, buffer, buffer, buffer, buffer, buffer, buffer)")
+        lines.append("    kernel.launch @agnes_qsa_idx_plan_s4[](%T, %S, %metadata, %idx_meta, %idx_ncblk, %idx_nbk64, %idx_nfb, %idx_ns4, %idx_npack, %idx_nuse) : [](index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
         lines.append("  }")
     lines.append("  kernel.launch @agnes_embed_hc4[%T](%T, %metadata, %tokens, %desc, %mrope, %emb_w, %x4) : [index](index, buffer, buffer, buffer, buffer, view<1271398400xi8>, buffer)")
     lines.append("")
@@ -512,6 +515,9 @@ def emit_target_body(lines, is_verify: bool):
                     lines.append(f"      kernel.launch @agnes_qsa_idx_radix_top512_s4[%idx_nbk64](%T, %max_cblk, %c_{ch}, %idx_meta, %desc, %idx_sc, %qsa_sel) : [buffer](index, index, index, buffer, buffer, buffer, buffer)")
                     lines.append("    }")
                 lines.append(f"    kernel.launch @agnes_qsa_idx_fallback[%idx_nfb](%T, %c_{qsa_idx}, %pool, %ctx, %desc, %origins, %arena, %qsa_iq, %{lp}_ikn, %yarn_invf, %qsa_sel) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, view<512xi8>, view<128xi8>, buffer)")
+                # No overlap with the original stride-4 or multi-span paths.
+                lines.append(f"    kernel.launch @agnes_qsa_expand[%idx_npack](%T, %c_{qsa_idx}, %pool, %ctx, %idx_meta, %origins, %arena, %tmp_b) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer)")
+                lines.append(f"    kernel.launch @agnes_qsa_cached[%idx_nuse](%T, %c_{qsa_idx}, %pool, %ctx, %idx_meta, %origins, %tmp_b, %tmp_c, %tmp_d, %qsa_sel, %tmp_a) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
                 lines.append(f"    kernel.launch @agnes_qsa_flash_stride4_wmma[%idx_ns4](%T, %c_{qsa_idx}, %pool, %ctx, %idx_meta, %origins, %arena, %tmp_c, %tmp_d, %qsa_sel, %tmp_a) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
                 lines.append(f"    kernel.launch @agnes_qsa_flash_wmma[%idx_nfb](%T, %c_{qsa_idx}, %pool, %ctx, %desc, %origins, %arena, %tmp_c, %tmp_d, %qsa_sel, %tmp_a) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
                 lines.append("  } else {")
@@ -533,11 +539,24 @@ def emit_target_body(lines, is_verify: bool):
         if not is_verify:
             lines.append(f'  %{lp}_mhc_nw = command.parameter %weights, "{wp}.mlp_hc.hc_norm" : view<40960xi8>')
             lines.append("  scf.if %use_wmma {")
-            lines.append(f"    kernel.launch @agnes_hc_inject_norm_f16[%T](%T, %hc_inj, %blk_out, %{lp}_mhc_nw, %x4, %hc_norm) : [index](index, buffer, buffer, view<40960xi8>, buffer, buffer)")
+            if l:
+                # Only the large, FP32 expert reduction can replay the attention add.
+                lines.append("    scf.if %use_moe_wmma {")
+                lines.append(f"    kernel.launch @agnes_hc_inject_norm_f16_late[%T](%T, %hc_inj, %blk_out, %{lp}_mhc_nw, %x4, %hc_norm) : [index](index, buffer, buffer, view<40960xi8>, buffer, buffer)")
+                lines.append("    } else {")
+                lines.append(f"    kernel.launch @agnes_hc_inject_norm_f16[%T](%T, %hc_inj, %blk_out, %{lp}_mhc_nw, %x4, %hc_norm) : [index](index, buffer, buffer, view<40960xi8>, buffer, buffer)")
+                lines.append("    }")
+            else:
+                lines.append(f"    kernel.launch @agnes_hc_inject_norm_f16[%T](%T, %hc_inj, %blk_out, %{lp}_mhc_nw, %x4, %hc_norm) : [index](index, buffer, buffer, view<40960xi8>, buffer, buffer)")
             lines.append("  } else {")
             lines.append("    kernel.launch @agnes_hc_inject[%T](%T, %hc_inj, %blk_out, %x4) : [index](index, buffer, buffer, buffer)")
             lines.append("  }")
+            mi = len(lines)
             emit_mhc4_pre(lines, f"{wp}.mlp_hc", True, f"{lp}_mhc", is_verify_dyn=False, prebound_nw=f"%{lp}_mhc_nw", norm_skip_cond=None)
+            if l:
+                # The attention injection and its projection stay live until reduction.
+                for ix in range(mi, len(lines)):
+                    lines[ix] = lines[ix].replace("%hc_inj", "%mlp_inj")
         else:
             lines.append("  kernel.launch @agnes_hc_inject[%T](%T, %hc_inj, %blk_out, %x4) : [index](index, buffer, buffer, buffer)")
             emit_mhc4_pre(lines, f"{wp}.mlp_hc", True, f"{lp}_mhc", is_verify_dyn=is_verify)
@@ -616,9 +635,9 @@ def emit_target_body(lines, is_verify: bool):
                     next_nw_key = "final_hc.hc_norm"
                 lines.append(f'  {next_nw_var} = command.parameter %weights, "{next_nw_key}" : view<40960xi8>')
                 lines.append("  scf.if %use_moe_wmma {")
-                lines.append(f"    kernel.launch @agnes_moe_reduce_inject_norm_f32[%T](%T, %moe_dn, %route_ws, %tmp_a, %gdn_a, %hc_inj, {next_nw_var}, %x4, %hc_norm) : [index](index, buffer, buffer, buffer, buffer, buffer, view<40960xi8>, buffer, buffer)")
+                lines.append(f"    kernel.launch @agnes_moe_reduce_inject_norm_f32_late[%T](%T, %moe_dn, %route_ws, %tmp_a, %gdn_a, %mlp_inj, {next_nw_var}, %x4, %hc_norm, %hc_inj, %blk_out) : [index](index, buffer, buffer, buffer, buffer, buffer, view<40960xi8>, buffer, buffer, buffer, buffer)")
                 lines.append("  } else {")
-                lines.append("    kernel.launch @agnes_moe_reduce_hc_inject[%T](%T, %moe_dn, %route_ws, %tmp_a, %gdn_a, %hc_inj, %x4) : [index](index, buffer, buffer, buffer, buffer, buffer, buffer)")
+                lines.append("    kernel.launch @agnes_moe_reduce_hc_inject[%T](%T, %moe_dn, %route_ws, %tmp_a, %gdn_a, %mlp_inj, %x4) : [index](index, buffer, buffer, buffer, buffer, buffer, buffer)")
                 lines.append("  }")
         else:
             lines.append("  kernel.launch @agnes_moe_reduce_hc_inject[%T](%T, %moe_dn, %route_ws, %tmp_a, %gdn_a, %hc_inj, %x4) : [index](index, buffer, buffer, buffer, buffer, buffer, buffer)")
