@@ -1,0 +1,8 @@
+{
+  "source": "Linux kernel journal (journalctl -k, current boot)",
+  "since_utc": "2027-01-01 19:54:38 UTC",
+  "until_utc": "2027-01-01 22:08:22 UTC",
+  "filter_case_insensitive": "(?:amdgpu|kfd|gpu|drm|ring (?:gfx|sdma|compute)|iommu).*?(?:fatal|page fault|timeout|timed out|fault|hang |gpu reset|reset|error|failed)|(?:timeout|fault|hang |reset|error).*?(?:amdgpu|gpu|kfd)",
+  "journal_lines": 555,
+  "gpu_faults_or_resets": 0
+}
