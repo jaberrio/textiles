@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+from gen_llm import generate
 
 
 def mix(x):
@@ -18,19 +19,22 @@ def mix(x):
     return x ^ (x >> 16)
 
 
-def reference(seed, pos, temp, step):
+def reference(seed, pos, temp, step, scores):
     key = mix(seed ^ mix(pos + step))
 
     def draw(i):
         u = ((mix(key ^ i) >> 8) + 0.5) * 2**-24
-        return (1.0 if i == 11 else 0.4 if i == 12 else -20) - temp * math.log(-math.log(u))
+        return scores[i - 11] - temp * math.log(-math.log(u))
 
     return max(range(11, 27), key=draw)
 
 
-def selector(path, case, temp, k, spans, cur, length, seed, mixed):
+def selector(path, case, temp, k, spans, cur, length, seed, mixed, width=4, peak=None, kept=None):
     # Equal codebooks isolate the proposal scores. Greedy peaks at token 11.
-    # P(max)=0.646, so all 3 predictions at C1 pass the 0.25 gate.
+    # The original cases have P(max)=0.646. Wide cases set P(max) explicitly.
+    pred = width - 1
+    second = 0.4 if peak is None else 1.0 + math.log((1 - peak) / peak)
+    scores = [1.0, second] + [-20.0] * 14
     tag = f"sel_{case}"
     lines = [f"check.case public @{tag} {{"]
     types = {}
@@ -44,10 +48,10 @@ def selector(path, case, temp, k, spans, cur, length, seed, mixed):
 
     for key, value in [
         ("one", 1),
-        ("width", 4),
-        ("pred", 3),
+        ("width", width),
+        ("pred", pred),
         ("spans", spans),
-        ("tokens", spans * 4),
+        ("tokens", spans * width),
     ]:
         types[key] = "index"
         lines.append(f"  %{key} = check.literal value({value}) : index")
@@ -59,22 +63,23 @@ def selector(path, case, temp, k, spans, cur, length, seed, mixed):
         + [length, pos, np.float32(temp).view(np.int32), si, cur, 0, 7, k, seed]
     )
     arr("plan", meta)
-    kept = min(length - 1, {1: 3, 2: 1, 4: 0}[spans])
+    if kept is None:
+        kept = min(length - 1, {1: 3, 2: 1, 4: 0}[spans])
     meta[-3] |= (1 << 24) | (kept << 16)
     arr("want_plan", meta)
     stride = 8 if mixed else 1
-    tok = list(range(30, 30 + spans * 4 * stride))
+    tok = list(range(30, 30 + spans * width * stride))
     arr("input", tok)
     for step in range(1, length):
         use = temp if spans == 1 and (k & 0xFFFFFFF) != 1 else 0
-        tok[(cur + step) * stride] = reference(seed, pos, use, step)
-    if case == 0:
+        tok[(cur + step) * stride] = reference(seed, pos, use, step, scores)
+    if case == 0 and width == 4:
         assert 12 in tok  # Distinguish sampled output from argmax.
     arr("want", tok)
     arr("slot", [si])
-    arr("ids", list(range(11, 27)) * 3)
-    arr("scores", ([1.0, 0.4] + [-20.0] * 14) * 3, "f32")
-    arr("query", [0] * 768, "f32")
+    arr("ids", list(range(11, 27)) * pred)
+    arr("scores", scores * pred, "f32")
+    arr("query", [0] * (256 * pred), "f32")
     types["book"] = "tensor<63569920xbf16>"
     lines.append(f"  %book = check.generate.fill value(0.0) : {types['book']}")
     args = "one pred width spans tokens plan input slot ids scores query book book".split()
@@ -92,8 +97,7 @@ def selector(path, case, temp, k, spans, cur, length, seed, mixed):
     return "\n".join(lines)
 
 
-def main():
-    src = (Path(__file__).resolve().parents[1] / "program/llm.loom").read_text(encoding="utf8")
+def run(src, tests):
     target = next(
         x for x in src.splitlines() if x.startswith("amdgpu.target") and "@agnes_df_w32 " in x
     )
@@ -109,15 +113,6 @@ def main():
         + "%ny: index) {\n"
         + body[body.index("  %c1 = index.constant 1 : index") :]
     )
-    tests = [
-        (0.7, 20, 1, 0, 4, 42, False),
-        (0, 20, 1, 0, 4, 42, False),
-        (0.7, 0x10000001, 1, 0, 4, 42, False),
-        (0.7, 0, 1, 0, 3, 49, True),
-        (0.7, 20, 2, 4, 4, 42, False),
-        (0.7, 20, 4, 12, 4, 42, True),
-        (0.7, 20, 1, 0, 1, 42, False),
-    ]
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         parts.extend(selector(path, i, *args) for i, args in enumerate(tests))
@@ -138,4 +133,26 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    shipped = (Path(__file__).resolve().parents[1] / "program/llm.loom").read_text(encoding="utf8")
+    assert generate("w4") == shipped
+    run(shipped, [
+        (0.7, 20, 1, 0, 4, 42, False),
+        (0, 20, 1, 0, 4, 42, False),
+        (0.7, 0x10000001, 1, 0, 4, 42, False),
+        (0.7, 0, 1, 0, 3, 49, True),
+        (0.7, 20, 2, 4, 4, 42, False),
+        (0.7, 20, 4, 12, 4, 42, True),
+        (0.7, 20, 1, 0, 1, 42, False),
+    ])
+    # Explicit expected prefixes. At p=.80 the fourth proposal clears .35
+    # but the fifth misses, so collapse to one tile. C2/C4 keep four.
+    wide = [
+        (1, 8, .62, 3), (1, 8, .80, 3), (1, 8, .83, 5), (1, 8, .85, 6),
+        (1, 8, .98, 7), (1, 5, .98, 3), (1, 1, .98, 0),
+        (2, 8, .83, 4), (4, 8, .94, 4),
+    ]
+    run(generate("w4", dyluhn=True), [
+        (temp, 20, spans, (spans - 1) * 8, length, 42, mixed, 8, peak, kept)
+        for spans, length, peak, kept in wide
+        for temp, mixed in [(0, False), (0.7, True)]
+    ])

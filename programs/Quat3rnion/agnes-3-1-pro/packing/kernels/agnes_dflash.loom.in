@@ -2121,7 +2121,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_selector_commit") @agnes_df_se
   %c2_32 = scalar.constant 2 : i32
   %is_c1 = scalar.cmpi ule, %live_sp32, %c1_32 : i32
   %is_c2 = scalar.cmpi eq, %live_sp32, %c2_32 : i32
-  %tau_c1 = scalar.constant 0.25 : f32
+  %tau_c1 = scalar.constant $c1_gate : f32
   %tau_c2 = scalar.constant 0.45 : f32
   %tau_c4 = scalar.constant 0.75 : f32
   %tau_a = scf.select %is_c2, %tau_c2, %tau_c4 : f32
@@ -2272,7 +2272,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_selector_commit") @agnes_df_se
 
         %open_i = view.load %prev_lds[3] : view<4xi32> -> i32
         %is_open = scalar.cmpi ne, %open_i, %z32 : i32
-        %pass_tau = scalar.cmpf oge, %pc_new, %tau : f32
+$check_confidence
         %keep_it = scalar.andi %is_open, %pass_tau : i1
         %kept_old = view.load %prev_lds[2] : view<4xi32> -> i32
         %kept_inc = scalar.addi %kept_old, %one32 : i32
@@ -2285,7 +2285,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_selector_commit") @agnes_df_se
     }
   }
   scf.if %leader {
-    %kept_final = view.load %prev_lds[2] : view<4xi32> -> i32
+$trim_prefix
     %fl_old = view.load %plan[%si, 6] : view<[%ep_S]x9xi32> -> i32
     %m_clr = scalar.constant 65535 : i32
     %c16_32 = scalar.constant 16 : i32

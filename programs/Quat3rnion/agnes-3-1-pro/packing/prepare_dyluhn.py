@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from shutil import copy2, copytree
 
+from gen_llm import generate
 from pack_dflash import pack
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +49,9 @@ def prepare(dest: Path, parameters: Path, checkpoint: Path | None):
         for name in ("llm_config.json", "weights.loom", "tokenizer.json", "kernels.json",
                      "LOOM-KIT-LICENSE", "ROCM-LOOM-LICENSE", "QWEN-COMMUNITY-LICENSE-1.0"):
             copy2(ROOT / name, stage / name)
+        graph = generate("w4", dyluhn=True)
+        (stage / "program/llm.loom").write_bytes(graph.encode("utf-8"))
+        card["presets"]["chat"]["execution"]["draft_depth"] = 7
         (stage / "model.json").write_text(json.dumps(card, indent=2) + "\n")
         stage.rename(dest)
 
