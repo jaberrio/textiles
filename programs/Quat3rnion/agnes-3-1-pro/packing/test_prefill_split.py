@@ -1,4 +1,4 @@
-"""Exercise the actual split and restore kernels on gfx1151 without model weights.
+"""Exercise the split, restore and draft warm-up kernels on gfx1151 without model weights.
 
 Run python3 packing/test_prefill_split.py with NumPy and loom-test on PATH.
 """
@@ -10,7 +10,7 @@ import tempfile
 import numpy as np
 
 
-def test_case(work, n, stop):
+def split_case(work, n, stop):
     """Stop after each stage so a symmetric restore cannot hide a wrong shift."""
     wide = n == 32768
     stages = ("pipe_head", "pipe_full", "pipe_shift", "pipe_restore") if wide else (
@@ -62,27 +62,76 @@ def test_case(work, n, stop):
     return "\n".join(rows)
 
 
+def warm_case(work, lengths):
+    """Check that each span contributes only its own last 2048 DFlash rows."""
+    name = "warm_" + "_".join(map(str, lengths))
+    capacity = 32768
+    meta = np.zeros(4 + 9 * len(lengths), dtype=np.int32)
+    meta[0] = len(lengths)
+    expected = np.full((capacity, 3), -1, dtype=np.int32)
+    cursor = used = 0
+    for i, length in enumerate(lengths):
+        # Independent owners, unaligned starts and a wrap in the KV ring.
+        start, owner = 2047 + i * 5, 3 - i
+        meta[4 + i * 9:9 + i * 9] = length, start, 0, owner, cursor
+        tail = np.arange(length, dtype=np.int32)[-2048:]
+        expected[used:used + len(tail), 0] = cursor + tail
+        expected[used:used + len(tail), 1] = owner
+        expected[used:used + len(tail), 2] = start + tail
+        cursor += length
+        used += len(tail)
+    assert cursor <= capacity
+    np.save(work / f"{name}_plan.npy", meta)
+    np.save(work / f"{name}_expected.npy", expected.ravel())
+    plan = f"tensor<{meta.size}xi32>"
+    rows = f"tensor<{expected.size}xi32>"
+    return f"""check.case public @{name} {{
+  %t = check.literal value({capacity}) : index
+  %s = check.literal value({len(lengths)}) : index
+  %meta = check.file.read.npy path("{name}_plan.npy") : {plan}
+  %out = check.generate.fill value(-1) : {rows}
+  %count = check.generate.fill value(-1) : tensor<1xi32>
+  %ref = check.file.read.npy path("{name}_expected.npy") : {rows}
+  %n = check.generate.fill value({used}) : tensor<1xi32>
+  kernel.launch.serial {{
+    kernel.launch @agnes_warm_build_list[](%t, %s, %meta, %out, %count) : [](index, index, {plan}, {rows}, tensor<1xi32>)
+  }}
+  check.expect.bitwise actual(%out) expected(%ref) : {rows}
+  check.expect.bitwise actual(%count) expected(%n) : tensor<1xi32>
+  check.return
+}}"""
+
+
 def main():
-    source = (Path(__file__).resolve().parents[1] / "program/engram.loom").read_text()
+    program = Path(__file__).resolve().parents[1] / "program"
+    source = (program / "engram.loom").read_text(encoding="utf-8")
+    graph = (program / "llm.loom").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        cases = [test_case(work, n, stop) for n in (4097, 4098, 8224, 28704, 32768)
+        cases = [split_case(work, n, stop) for n in (4097, 4098, 8224, 28704, 32768)
                  for stop in range(4 if n == 32768 else 3)]
         # Use just the kernels under test so no runtime services are needed.
-        kernels = []
+        cases += [warm_case(work, sizes) for sizes in (
+            (32768,), (2047, 2048, 2049, 0), (4097, 8192, 12290, 8189))]
+        warm = next(k for k in graph.split("kernel.def ") if 'export("agnes_warm_build_list")' in k.splitlines()[0])
+        target = next(line for line in graph.splitlines() if line.startswith("amdgpu.target") and "@agnes_df_w32 " in line)
+        kernels = [target, "kernel.def " + warm.split("\n}\n", 1)[0] + "\n}"]
         for part in source.split("kernel.def ")[1:]:
             if not part.startswith(('export("agnes_edge_', 'export("agnes_pipe_')):
                 continue
             if "materialize" not in part.splitlines()[0]:
                 kernels.append("kernel.def " + part.split("\n}\n", 1)[0] + "\n}")
         (work / "split.loom").write_text("\n\n".join(kernels + cases) + "\n")
-        result = subprocess.check_output(
-            ["loom-test", "split.loom", "--device=amdgpu", "--target=amdgpu:gfx1151"], cwd=work)
-        samples = json.loads(result)["samples"]
+        run = subprocess.run(
+            ["loom-test", "split.loom", "--device=amdgpu", "--target=amdgpu:gfx1151"],
+            cwd=work, capture_output=True, text=True)
+        if run.returncode:
+            raise SystemExit(run.stderr or run.stdout or "loom-test failed")
+        samples = json.loads(run.stdout)["samples"]
         if len(samples) != len(cases) or not all(
                 s["passed"] and s["expectations"]["passed_count"] == 2 for s in samples):
-            raise SystemExit(result.decode())
-        print(f"{len(samples)} split stages passed for metadata and token IDs")
+            raise SystemExit(run.stdout)
+        print(f"{len(samples)} split and draft warm-up cases passed")
 
 
 if __name__ == "__main__":
