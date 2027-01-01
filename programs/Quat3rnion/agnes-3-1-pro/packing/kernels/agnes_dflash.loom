@@ -2027,6 +2027,20 @@ kernel.def target(@agnes_df_w32) export("agnes_df_selector_commit") @agnes_df_se
 
   %plan = buffer.view %meta[%o16] : buffer -> view<[%ep_S]x9xi32>
   %len32 = view.load %plan[%si, 0] : view<[%ep_S]x9xi32> -> i32
+  // Mirror the target sampler's per-position draw for single-stream
+  // proposals only. Leave target sampling and acceptance unchanged.
+  %pos0 = view.load %plan[%si, 1] : view<[%ep_S]x9xi32> -> i32
+  %temp_bits = view.load %plan[%si, 2] : view<[%ep_S]x9xi32> -> i32
+  %temp = scalar.bitcast %temp_bits : i32 to f32
+  %seed = view.load %plan[%si, 8] : view<[%ep_S]x9xi32> -> i32
+  %zero_temp = scalar.constant 0.0 : f32
+  %sampled = scalar.cmpf ogt, %temp, %zero_temp : f32
+  %k_word = view.load %plan[%si, 7] : view<[%ep_S]x9xi32> -> i32
+  %k_mask = scalar.constant 268435455 : i32
+  %k_given = scalar.andi %k_word, %k_mask : i32
+  %can_sample = scalar.cmpi ne, %k_given, %c1_32 : i32
+  %stochastic = scalar.andi %sampled, %can_sample : i1
+  %coupled = scalar.andi %is_c1, %stochastic : i1
   %cur32 = view.load %plan[%si, 4] : view<[%ep_S]x9xi32> -> i32
   %cb = scalar.assume %cur32 [range(%cur32, 0, 32767)] : i32
   %cur_r = index.cast %cb : i32 to index
@@ -2090,7 +2104,11 @@ kernel.def target(@agnes_df_w32) export("agnes_df_selector_commit") @agnes_df_se
       %prod0_b = scalar.fptrunc %prod0 : f32 to bf16
       %pf_q = scalar.extf %prod0_b : bf16 to f32
 
-      %best_sc, %best_id = scf.for %k = [%c0 to %c16 step %c1](%bs = %floor : f32, %bi = %z32 : i32) -> (f32, i32) {
+      %pos_end = scalar.addi %pos0, %slot_need : i32
+      %pos_mix = func.call @agnes_mix(%pos_end) : (i32) -> (i32)
+      %seeded = scalar.xori %seed, %pos_mix : i32
+      %key = func.call @agnes_mix(%seeded) : (i32) -> (i32)
+      %best_sc, %best_id, %peak = scf.for %k = [%c0 to %c16 step %c1](%bs = %floor : f32, %bi = %z32 : i32, %raw = %floor : f32) -> (f32, i32, f32) {
         %kb = index.assume %k [range(%k, 0, 15)] : index
         %cid32 = view.load %tid_v[%pr, %kb] : view<[%Pcap]x16xi32> -> i32
         %cid_b = scalar.assume %cid32 [range(%cid32, 0, 248319)] : i32
@@ -2106,10 +2124,20 @@ kernel.def target(@agnes_df_w32) export("agnes_df_selector_commit") @agnes_df_se
         scf.if %leader {
           view.store %tot, %tot_lds[%kb] : f32, view<16xf32>
         }
-        %better = scalar.cmpf ogt, %tot, %bs : f32
-        %ns = scf.select %better, %tot, %bs : f32
+        // Keep the confidence gate on unperturbed logits.
+        %higher = scalar.cmpf ogt, %tot, %raw : f32
+        %next_raw = scf.select %higher, %tot, %raw : f32
+        %rank = scf.if %coupled -> (f32) {
+          %noise = func.call @agnes_gumbel(%key, %cid32) : (i32, i32) -> (f32)
+          %draw = scalar.fmaf %temp, %noise, %tot : f32
+          scf.yield %draw : f32
+        } else {
+          scf.yield %tot : f32
+        }
+        %better = scalar.cmpf ogt, %rank, %bs : f32
+        %ns = scf.select %better, %rank, %bs : f32
         %ni = scf.select %better, %cid32, %bi : i32
-        scf.yield %ns, %ni : f32, i32
+        scf.yield %ns, %ni, %next_raw : f32, i32, f32
       }
       scf.if %leader {
         view.store %best_id, %prev_lds[0] : i32, view<4xi32>
@@ -2128,7 +2156,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_selector_commit") @agnes_df_se
         %sum_e = scf.for %k = [%c0 to %c16 step %c1](%se = %zf : f32) -> (f32) {
           %kb = index.assume %k [range(%k, 0, 15)] : index
           %sc_k = view.load %tot_lds[%kb] : view<16xf32> -> f32
-          %d_k = scalar.subf %sc_k, %best_sc : f32
+          %d_k = scalar.subf %sc_k, %peak : f32
           %e_k = scalar.expf<afn> %d_k : f32
           %nse = scalar.addf %se, %e_k : f32
           scf.yield %nse : f32
