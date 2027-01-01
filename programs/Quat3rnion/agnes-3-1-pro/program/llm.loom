@@ -8192,8 +8192,8 @@ kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemm_t4") @agnes_fp8_b
 }
 
 // 7) Dynamic-gated 4-token FP8-blk64 exact-FP32 GEMM for verify (skips pruned low-confidence drafts!).
-//    Launch: workgroups = (M / 4, ceil(%n_act_tok / 4), 1), workgroup_size = (128, 1, 1).
-kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemm_t4_dyn") @agnes_fp8_blk64_gemm_t4_dyn(%M_wg: index, %n_act_b: buffer) {
+//    Launch: expand the shared M/4 argument to one wave per output row.
+kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemm_t4_dyn") @agnes_fp8_blk64_gemm_t4_dyn(%M_div4: index, %n_act_b: buffer) {
   %o0 = index.constant 0 : offset
   %nv = buffer.view %n_act_b[%o0] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
@@ -8204,7 +8204,9 @@ kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemm_t4_dyn") @agnes_f
   %nt_b = scalar.assume %nt [range(%nt, 0, 16)] : i32
   %ny = index.cast %nt_b : i32 to index
   %c1 = index.constant 1 : index
-  %th = index.constant 128 : index
+  %four = index.constant 4 : index
+  %M_wg = index.mul %M_div4, %four : index
+  %th = index.constant 32 : index
   kernel.launch.config workgroups(%M_wg, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%M_a: index, %K_a: index, %T_a: index, %do_silu4: i1, %act_toks_b: buffer, %n_act_b: buffer, %x_b: buffer, %codes_b: buffer, %scales_b: buffer, %out_b: buffer) {
   %act_toks, %n_act_buf, %x, %codes, %scales, %out = buffer.assume.noalias %act_toks_b, %n_act_b, %x_b, %codes_b, %scales_b, %out_b : buffer, buffer, buffer, buffer, buffer, buffer
@@ -8218,7 +8220,6 @@ kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemm_t4_dyn") @agnes_f
   %c3 = index.constant 3 : index
   %c4 = index.constant 4 : index
   %c8 = index.constant 8 : index
-  %c32 = index.constant 32 : index
   %c64 = index.constant 64 : index
 
   %nv = buffer.view %n_act_buf[%o0] : buffer -> view<1xi32>
@@ -8230,14 +8231,10 @@ kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemm_t4_dyn") @agnes_f
 
   %wg = kernel.workgroup.id<x> : index
   %tb_r = kernel.workgroup.id<y> : index
-  %tid_raw = kernel.workitem.id<x> : index
-  %tid = index.assume %tid_raw [range(%tid_raw, 0, 127)] : index
-  %wave = index.div %tid, %c32 : index
-  %lane = index.rem %tid, %c32 : index
-  %row_raw = index.madd %wg, %c4, %wave : index
-  %in_r = index.cmp ult, %row_raw, %M : index
+  %lane = kernel.workitem.id<x> : index
+  %in_r = index.cmp ult, %wg, %M : index
   scf.if %in_r {
-    %row = index.assume %row_raw [lt(%row_raw, %M)] : index
+    %row = index.assume %wg [lt(%wg, %M)] : index
     %s0_r = index.mul %tb_r, %c4 : index
     %s1_r = index.add %s0_r, %c1 : index
     %s2_r = index.add %s0_r, %c2 : index
