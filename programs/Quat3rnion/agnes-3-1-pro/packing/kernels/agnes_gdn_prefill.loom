@@ -922,3 +922,178 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
   }
   kernel.return
 }
+
+// A single aligned span. Only the first three outputs of each tile need earlier history.
+kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv_boundary") @agnes_gdn_conv_boundary(%T_t32: index, %S: index) {
+  %c80 = index.constant 80 : index
+  %th = index.constant 128 : index
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c80, %T_t32, %S) workgroup_size(%th, %c1, %c1) : index
+} launch(%T_a: index, %S_a: index, %gdn_idx_a: index, %meta: buffer, %origins: buffer, %arena: buffer, %x_b: buffer, %w_b: buffer, %qn_b: buffer, %kn_b: buffer, %vn_b: buffer) {
+  %T = index.assume %T_a [range(%T_a, 64, 4096), multiple_of(%T_a, 64)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
+  %gdn_idx = index.assume %gdn_idx_a [range(%gdn_idx_a, 0, 41)] : index
+  %o0 = index.constant 0 : offset
+  %o16 = index.constant 16 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c128 = index.constant 128 : index
+
+  %wg_h_r = kernel.workgroup.id<x> : index
+  %wg_h = index.assume %wg_h_r [range(%wg_h_r, 0, 79)] : index
+  %tb = kernel.workgroup.id<y> : index
+  %sid_r = kernel.workgroup.id<z> : index
+  %sid = index.assume %sid_r [lt(%sid_r, %S)] : index
+  %d_r = kernel.workitem.id<x> : index
+  %d = index.assume %d_r [range(%d_r, 0, 127)] : index
+
+  %hdr = buffer.view %meta[%o0] : buffer -> view<4xi32>
+  %plan = buffer.view %meta[%o16] : buffer -> view<[%S]x9xi32>
+  %cnt = view.load %hdr[0] : view<4xi32> -> i32
+  %si32 = index.cast %sid : index to i32
+  %live = scalar.cmpi ult, %si32, %cnt : i32
+  scf.if %live {
+    %len32 = view.load %plan[%sid, 0] : view<[%S]x9xi32> -> i32
+    %pos32 = view.load %plan[%sid, 1] : view<[%S]x9xi32> -> i32
+    %row32 = view.load %plan[%sid, 3] : view<[%S]x9xi32> -> i32
+    %beg32 = view.load %plan[%sid, 4] : view<[%S]x9xi32> -> i32
+    %len_b = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
+    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+    %row_b = scalar.assume %row32 [range(%row32, 0, 3)] : i32
+    %L = index.cast %len_b : i32 to index
+    %beg = index.cast %beg_b : i32 to index
+    %row = index.cast %row_b : i32 to index
+
+    %full = index.cmp eq, %L, %T : index
+    %is_v = index.cmp uge, %wg_h, %c32 : index
+    %use = scalar.andi %full, %full : i1
+    %c64 = index.constant 64 : index
+    %stepc = scf.select %use, %c64, %c32 : index
+    %csz = scf.select %use, %c3, %c32 : index
+    %i0 = index.mul %tb, %stepc : index
+    %in_span = index.cmp ult, %i0, %L : index
+    scf.if %in_span {
+      %i_end0 = index.add %i0, %csz : index
+      %i_end = index.min %i_end0, %L : index
+      %is_last_tile = index.cmp uge, %i_end0, %L : index
+
+      %otbl = buffer.view %origins[%o0] : buffer -> view<4x5xi64>
+      %wr64 = view.load %otbl[%row, 1] : view<4x5xi64> -> i64
+      %wr_b = scalar.assume %wr64 [range(%wr64, 0, 9223372036854775807)] : i64
+      %wr_off = index.cast %wr_b : i64 to offset
+      %lstride = index.constant 3268608 : offset
+      %loff = index.scale %gdn_idx, %lstride : index, offset -> offset
+      %st_off = index.add %wr_off, %loff : offset
+      %sv = buffer.view %arena[%st_off] : buffer -> view<3x10240xf32>
+
+      %ch0 = index.mul %wg_h, %c128 : index
+      %ch = index.add %ch0, %d : index
+      %xv = buffer.view %x_b[%o0] : buffer -> view<[%T]x10240xf32>
+      %wv = buffer.view %w_b[%o0] : buffer -> view<10240x4xf32>
+      %w0 = view.load %wv[%ch, 0] : view<10240x4xf32> -> f32
+      %w1 = view.load %wv[%ch, 1] : view<10240x4xf32> -> f32
+      %w2 = view.load %wv[%ch, 2] : view<10240x4xf32> -> f32
+      %w3 = view.load %wv[%ch, 3] : view<10240x4xf32> -> f32
+
+      %z32 = scalar.constant 0 : i32
+      %zf = scalar.constant 0.0 : f32
+      %is_t0 = index.cmp eq, %i0, %c0 : index
+      %s0i, %s1i, %s2i = scf.if %is_t0 -> (f32, f32, f32) {
+        %is_fresh = scalar.cmpi eq, %pos32, %z32 : i32
+        %r0 = view.load %sv[0, %ch] : view<3x10240xf32> -> f32
+        %r1 = view.load %sv[1, %ch] : view<3x10240xf32> -> f32
+        %r2 = view.load %sv[2, %ch] : view<3x10240xf32> -> f32
+        %o0_s = scf.select %is_fresh, %zf, %r0 : f32
+        %o1_s = scf.select %is_fresh, %zf, %r1 : f32
+        %o2_s = scf.select %is_fresh, %zf, %r2 : f32
+        scf.yield %o0_s, %o1_s, %o2_s : f32, f32, f32
+      } else {
+        %tm3_r = index.sub %i0, %c3 : index
+        %tm2_r = index.sub %i0, %c2 : index
+        %tm1_r = index.sub %i0, %c1 : index
+        %tm3_a = index.add %beg, %tm3_r : index
+        %tm2_a = index.add %beg, %tm2_r : index
+        %tm1_a = index.add %beg, %tm1_r : index
+        %tm3 = index.assume %tm3_a [lt(%tm3_a, %T)] : index
+        %tm2 = index.assume %tm2_a [lt(%tm2_a, %T)] : index
+        %tm1 = index.assume %tm1_a [lt(%tm1_a, %T)] : index
+        %x0 = view.load %xv[%tm3, %ch] : view<[%T]x10240xf32> -> f32
+        %x1 = view.load %xv[%tm2, %ch] : view<[%T]x10240xf32> -> f32
+        %x2 = view.load %xv[%tm1, %ch] : view<[%T]x10240xf32> -> f32
+        scf.yield %x0, %x1, %x2 : f32, f32, f32
+      }
+
+      %eps = scalar.constant 1.0e-6 : f32
+      %q_sc = scalar.constant 0.08838834764831845 : f32
+      %one = scalar.constant 1.0 : f32
+      %is_q = index.cmp ult, %wg_h, %c16 : index
+      %is_qk = index.cmp ult, %wg_h, %c32 : index
+      %qnv = buffer.view %qn_b[%o0] : buffer -> view<[%T]x16x128xf16>
+      %knv = buffer.view %kn_b[%o0] : buffer -> view<[%T]x16x128xf16>
+      %vnv = buffer.view %vn_b[%o0] : buffer -> view<[%T]x48x128xf16>
+
+      %f0, %f1, %f2 = scf.for %i = [%i0 to %i_end step %c1](%s0 = %s0i : f32, %s1 = %s1i : f32, %s2 = %s2i : f32) -> (f32, f32, f32) {
+        %t_r = index.add %beg, %i : index
+        %t = index.assume %t_r [lt(%t_r, %T)] : index
+        %x = view.load %xv[%t, %ch] : view<[%T]x10240xf32> -> f32
+        %p0 = scalar.mulf %s0, %w0 : f32
+        %p1 = scalar.fmaf %s1, %w1, %p0 : f32
+        %p2 = scalar.fmaf %s2, %w2, %p1 : f32
+        %acc = scalar.fmaf %x, %w3, %p2 : f32
+        %sig = scalar.logisticf<afn> %acc : f32
+        %y = scalar.mulf %acc, %sig : f32
+        scf.if %is_qk {
+          %y2 = scalar.mulf %y, %y : f32
+          %ysum = kernel.workgroup.reduce<addf> %y2 : f32
+          %yvar = scalar.addf %ysum, %eps : f32
+          %yrs = scalar.rsqrtf<afn> %yvar : f32
+          %mul_sc = scf.select %is_q, %q_sc, %one : f32
+          %inv = scalar.mulf %yrs, %mul_sc : f32
+          %yn = scalar.mulf %y, %inv : f32
+          %yh = scalar.fptrunc %yn : f32 to f16
+          scf.if %is_q {
+            %qh = index.assume %wg_h [range(%wg_h, 0, 15)] : index
+            view.store %yh, %qnv[%t, %qh, %d] : f16, view<[%T]x16x128xf16>
+          } else {
+            %kh_r = index.sub %wg_h, %c16 : index
+            %kh = index.assume %kh_r [range(%kh_r, 0, 15)] : index
+            view.store %yh, %knv[%t, %kh, %d] : f16, view<[%T]x16x128xf16>
+          }
+        } else {
+          %vh_r = index.sub %wg_h, %c32 : index
+          %vh = index.assume %vh_r [range(%vh_r, 0, 47)] : index
+          %yh = scalar.fptrunc %y : f32 to f16
+          view.store %yh, %vnv[%t, %vh, %d] : f16, view<[%T]x48x128xf16>
+        }
+        scf.yield %s1, %s2, %x : f32, f32, f32
+      }
+      scf.if %full {
+        scf.if %is_t0 {
+          %p3 = index.sub %T, %c3 : index
+          %p2t = index.sub %T, %c2 : index
+          %p1t = index.sub %T, %c1 : index
+          %p3b = index.assume %p3 [lt(%p3, %T)] : index
+          %p2b = index.assume %p2t [lt(%p2t, %T)] : index
+          %p1b = index.assume %p1t [lt(%p1t, %T)] : index
+          %tail0 = view.load %xv[%p3b, %ch] : view<[%T]x10240xf32> -> f32
+          %tail1 = view.load %xv[%p2b, %ch] : view<[%T]x10240xf32> -> f32
+          %tail2 = view.load %xv[%p1b, %ch] : view<[%T]x10240xf32> -> f32
+          view.store %tail0, %sv[0, %ch] : f32, view<3x10240xf32>
+          view.store %tail1, %sv[1, %ch] : f32, view<3x10240xf32>
+          view.store %tail2, %sv[2, %ch] : f32, view<3x10240xf32>
+        }
+      } else {
+      scf.if %is_last_tile {
+        view.store %f0, %sv[0, %ch] : f32, view<3x10240xf32>
+        view.store %f1, %sv[1, %ch] : f32, view<3x10240xf32>
+        view.store %f2, %sv[2, %ch] : f32, view<3x10240xf32>
+      }
+      }
+    }
+  }
+  kernel.return
+}

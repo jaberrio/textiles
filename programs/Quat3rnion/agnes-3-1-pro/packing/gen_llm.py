@@ -288,6 +288,11 @@ def emit_target_body(lines, is_verify: bool):
     lines.append("  %use_wmma = index.cmp uge, %T, %c_16 : index")
     if not is_verify:
         lines.append("  %use_large_projection = index.cmp uge, %T, %c_1024 : index")
+        lines.append("  %single_span = index.cmp eq, %S, %c_1 : index")
+        lines.append("  %cv_rem = index.rem %T, %c_64 : index")
+        lines.append("  %cv_aligned = index.cmp eq, %cv_rem, %c_0 : index")
+        lines.append("  %cv_eligible = scalar.andi %single_span, %cv_aligned : i1")
+        lines.append("  %local_conv = scalar.andi %use_large_projection, %cv_eligible : i1")
         lines.append("  %regular_z = index.cmp ult, %T, %c_1024 : index")
     lines.append("  %use_moe_wmma = index.cmp uge, %T, %c_64 : index")
     lines.append("  %T_p3 = index.add %T, %c_3 : index")
@@ -480,7 +485,18 @@ def emit_target_body(lines, is_verify: bool):
 
         if l not in QSA_LAYERS:
             emit_w4_quant_g256(lines, "%blk_in", prefill_is_a8=False)
+            lines.append(f'  %{lp}_gcw = command.parameter %weights, "{wp}.gdn.conv1d" : view<163840xi8>')
+            qkv_start = len(lines)
             emit_w4_lin_prequant(lines, f"{wp}.gdn.qkv", 10240, 2560, 256, "%tmp_a", prefill_is_a8=False, tag=f"{lp}_gqkv", is_verify_dyn=is_verify)
+            if not is_verify:
+                # Retain the original projection for short, unaligned or mixed batches.
+                assert all("command.parameter" in x for x in lines[qkv_start:qkv_start+2])
+                lines[qkv_start+2:qkv_start+2] = [
+                    "  scf.if %local_conv {",
+                    f"    kernel.launch @agnes_gdn_qkv_local[%c_80, %T_t64](%c_10240, %c_10, %c_16, %T, %T_pad, %b_false, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_gqkv_wq, %{lp}_gqkv_wsc, %tmp_a, %metadata, %{lp}_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<13107200xi8>, view<204800xi8>, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)",
+                    "  } else {",
+                ]
+                lines.append("  }")
             z_start = len(lines)
             emit_w4_lin_prequant(lines, f"{wp}.gdn.z", 6144, 2560, 256, "%tmp_c", prefill_is_a8=False, tag=f"{lp}_gz", is_verify_dyn=is_verify)
             if not is_verify:
@@ -491,7 +507,6 @@ def emit_target_body(lines, is_verify: bool):
                 lines.append("  }")
             emit_bf16_lin(lines, f"{wp}.gdn.a", 48, 2560, "%blk_in", "%gdn_a", "%T", f"{lp}_ga", grouped_gate=not is_verify)
             emit_bf16_lin(lines, f"{wp}.gdn.b", 48, 2560, "%blk_in", "%gdn_b", "%T", f"{lp}_gb", grouped_gate=not is_verify)
-            lines.append(f'  %{lp}_gcw = command.parameter %weights, "{wp}.gdn.conv1d" : view<163840xi8>')
             lines.append(f'  %{lp}_gal = command.parameter %weights, "{wp}.gdn.A_log" : view<192xi8>')
             lines.append(f'  %{lp}_gdt = command.parameter %weights, "{wp}.gdn.dt_bias" : view<192xi8>')
             lines.append(f'  %{lp}_gnw = command.parameter %weights, "{wp}.gdn.norm" : view<512xi8>')
@@ -500,7 +515,11 @@ def emit_target_body(lines, is_verify: bool):
                 lines.append(f"  kernel.launch @agnes_gdn_delta_span_ro[%S](%T, %S, %c_{gdn_idx}, %metadata, %origins, %arena, %span_spec_base, %tmp_b, %gdn_a, %gdn_b, %{lp}_gal, %{lp}_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)")
             else:
                 lines.append("  scf.if %use_gdn_chunk {")
+                lines.append("    scf.if %local_conv {")
+                lines.append(f"    kernel.launch @agnes_gdn_conv_boundary[%T_t32, %S](%T, %S, %c_{gdn_idx}, %metadata, %origins, %arena, %tmp_a, %{lp}_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)")
+                lines.append("    } else {")
                 lines.append(f"    kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_{gdn_idx}, %metadata, %origins, %arena, %tmp_a, %{lp}_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)")
+                lines.append("    }")
                 lines.append(f"    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %{lp}_gal, %{lp}_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)")
                 lines.append(f"    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_{gdn_idx}, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
                 lines.append("  } else {")
