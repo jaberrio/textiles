@@ -1590,7 +1590,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
   %c1 = index.constant 1 : index
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c2, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
-} launch(%T_a: index, %qsa_idx_a: index, %pool_a: index, %ctx_a: index, %idx_meta: buffer, %origins: buffer, %arena: buffer, %q_b: buffer, %g_b: buffer, %sel_b: buffer, %out_b: buffer) {
+} launch(%T_a: index, %qsa_idx_a: index, %pool_a: index, %ctx_a: index, %idx_meta: buffer, %origins: buffer, %arena: buffer, %q_b: buffer, %g_b: buffer, %sel_b: buffer, %out_b: buffer, %only_last: i1) {
   %q_buf, %g_buf, %sel_buf, %out_buf = buffer.assume.noalias %q_b, %g_b, %sel_b, %out_b : buffer, buffer, buffer, buffer
   %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
   %qsa_idx = index.assume %qsa_idx_a [range(%qsa_idx_a, 0, 13)] : index
@@ -1638,7 +1638,11 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
   %wg_off = index.mul %wg_t, %c4 : index
   %tb = index.add %beg, %wg_off : index
   %in_span = index.cmp ult, %tb, %t_lim : index
-  scf.if %in_span {
+  %next = index.add %tb, %c4 : index
+  %final_group = index.cmp uge, %next, %t_lim : index
+  %keep = scf.select %only_last, %final_group, %in_span : i1
+  %run = scalar.andi %keep, %in_span : i1
+  scf.if %run {
     %tb_b = index.assume %tb [lt(%tb, %T)] : index
     %rem_t = index.sub %t_lim, %tb : index
     %lt4 = index.cmp ult, %rem_t, %c4 : index

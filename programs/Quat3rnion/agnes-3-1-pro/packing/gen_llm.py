@@ -32,7 +32,7 @@ def emit_fp8_lin(lines, name_prefix: str, M: int, K: int, x_var: str, out_var: s
     lines.append(f"  scf.if {use_wmma_var} {{")
     if (not is_verify_dyn) and (not do_silu4) and (M % 128 == 0):
         m_t128 = M // 128
-        large_projection = M == 2560 and K == 6144
+        large_projection = M == 2560 and K == 6144 and name_prefix != "l55.qsa.o"
         if large_projection:
             # At this point the residual/gate and attention consumers have
             # finished with tmp_b and tmp_c. Reuse their storage. For T >=
@@ -335,6 +335,14 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  %T_p31 = index.add %T, %c_31 : index")
         lines.append("  %T_t32 = index.div %T_p31, %c_32 : index")
         lines.append("  %S_le64 = index.cmp ule, %S, %c_64 : index")
+        lines.append("  %short = scalar.andi %use_large_projection, %S_le64 : i1")
+        lines.append("  %last_T = scf.select %short, %c_64, %T : index")
+        lines.append("  %last_T_pad = scf.select %short, %c_64, %T_pad : index")
+        lines.append("  %last_T_t4 = scf.select %short, %c_16, %T_t4 : index")
+        lines.append("  %last_T_t16 = scf.select %short, %c_4, %T_t16 : index")
+        lines.append("  %last_T_t32 = scf.select %short, %c_2, %T_t32 : index")
+        lines.append("  %last_T_t64 = scf.select %short, %c_1, %T_t64 : index")
+        lines.append("  %last_P = index.mul %last_T, %c_10 : index")
         lines.append("  %use_gdn_chunk = scalar.andi %use_wmma, %S_le64 : i1")
         lines.append("  %gdn_nc_raw = index.add %T_t32, %S : index")
         lines.append("  %gdn_nc_cap = scf.select %use_gdn_chunk, %gdn_nc_raw, %c_1 : index")
@@ -575,7 +583,8 @@ def emit_target_body(lines, is_verify: bool):
                 lines.append(f"    kernel.launch @agnes_qsa_idx_fallback[%idx_nfb](%T, %c_{qsa_idx}, %pool, %ctx, %desc, %origins, %arena, %qsa_iq, %{lp}_ikn, %yarn_invf, %qsa_sel) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, view<512xi8>, view<128xi8>, buffer)")
                 # No overlap with the original stride-4 or multi-span paths.
                 lines.append(f"    kernel.launch @agnes_qsa_expand[%idx_npack](%T, %c_{qsa_idx}, %pool, %ctx, %idx_meta, %origins, %arena, %tmp_b) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer)")
-                lines.append(f"    kernel.launch @agnes_qsa_cached[%idx_nuse](%T, %c_{qsa_idx}, %pool, %ctx, %idx_meta, %origins, %tmp_b, %tmp_c, %tmp_d, %qsa_sel, %tmp_a) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
+                limit_queries = "%short" if l == NUM_LAYERS - 1 else "%b_false"
+                lines.append(f"    kernel.launch @agnes_qsa_cached[%idx_nuse](%T, %c_{qsa_idx}, %pool, %ctx, %idx_meta, %origins, %tmp_b, %tmp_c, %tmp_d, %qsa_sel, %tmp_a, {limit_queries}) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, i1)")
                 lines.append(f"    kernel.launch @agnes_qsa_flash_stride4_wmma[%idx_ns4](%T, %c_{qsa_idx}, %pool, %ctx, %idx_meta, %origins, %arena, %tmp_c, %tmp_d, %qsa_sel, %tmp_a) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
                 lines.append(f"    kernel.launch @agnes_qsa_flash_wmma[%idx_nfb](%T, %c_{qsa_idx}, %pool, %ctx, %desc, %origins, %arena, %tmp_c, %tmp_d, %qsa_sel, %tmp_a) : [buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
                 lines.append("  } else {")
@@ -591,6 +600,18 @@ def emit_target_body(lines, is_verify: bool):
                 lines.append(f"    kernel.launch @agnes_qsa_gqa_splitk[%T](%T, %c_{qsa_idx}, %pool, %ctx, %desc, %origins, %arena, %tmp_c, %qsa_sel, %qsa_spm, %qsa_spl, %qsa_spo) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
                 lines.append(f"    kernel.launch @agnes_qsa_gqa_combine[%T](%T, %desc, %tmp_d, %qsa_spm, %qsa_spl, %qsa_spo, %tmp_a) : [index](index, buffer, buffer, buffer, buffer, buffer, buffer)")
                 lines.append("  }")
+            if not is_verify and l == NUM_LAYERS - 1:
+                # At this point all KV rows have been stored and all DFlash
+                # taps are complete. Copy each requested span's last position
+                # to a disjoint scratch region and pad by repeating row zero.
+                # All remaining operations are row-local. Keep the WMMA route,
+                # including its numerical accumulation order, for 64 rows.
+                assert max(DFLASH_TAP_LAYERS) < l
+                lines.append("  scf.if %short {")
+                for which in ("pack", "restore"):
+                    lines.append(f"    kernel.launch @agnes_last_{which}[](%T, %S, %metadata, %x4, %hc_inj, %tmp_a, %tmp_c) : [](index, index, buffer, buffer, buffer, buffer, buffer)")
+                lines.append("  }")
+                last_start = len(lines)
             emit_fp8_lin(lines, f"{wp}.qsa.o", 2560, 6144, "%tmp_a", "%blk_out", "%T", "%use_wmma", "%T_t64", f"{lp}_qo", is_verify_dyn=is_verify)
             qsa_idx += 1
 
@@ -744,7 +765,12 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  kernel.launch @agnes_gdn_conv_commit_all[%S](%S, %R_cap, %metadata, %results, %origins, %arena, %span_spec_base, %spec_gdn_raw) : [index](index, index, buffer, buffer, buffer, buffer, buffer, buffer)")
         lines.append("  kernel.launch @agnes_gdn_delta_commit_all[%S](%S, %R_cap, %metadata, %results, %origins, %arena, %span_spec_base, %spec_gdn_qkv, %spec_gdn_ab, %spec_gdn_params) : [index](index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
     else:
-        lines.append("  kernel.launch @agnes_gather_last[%S](%T, %S, %metadata, %blk_in, %blk_out) : [index](index, index, buffer, buffer, buffer)")
+        lines.append("  kernel.launch @agnes_gather_last[%S](%T, %S, %metadata, %blk_in, %blk_out, %short) : [index](index, index, buffer, buffer, buffer, i1)")
+        # Change only the row dimensions inside this final prefill section.
+        import re
+        dims = re.compile(r"%(?:T(?:_pad|_t(?:4|16|32|64))?|P)\b")
+        for ix in range(last_start, len(lines)):
+            lines[ix] = dims.sub(lambda m: "%last_" + m[0][1:], lines[ix])
         lines.append("  scf.if %use_wmma_s {")
         lines.append("    kernel.launch @agnes_fp8_blk64_wmma[%c_3880, %S_t64](%c_248320, %c_2560, %S, %b_false, %blk_out, %lmh_c, %lmh_s, %logits) : [index, index](index, index, index, i1, buffer, view<635699200xi8>, view<19865600xi8>, buffer)")
         lines.append("  } else {")
