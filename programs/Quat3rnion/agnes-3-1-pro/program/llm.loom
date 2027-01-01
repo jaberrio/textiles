@@ -4793,7 +4793,7 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_wy_prep32") @agnes_gdn_wy
   %th = index.constant 128 : index
   %c1 = index.constant 1 : index
   kernel.launch.config workgroups(%c48, %T_t32, %S) workgroup_size(%th, %c1, %c1) : index
-} launch(%T_a: index, %S_a: index, %nc_cap_a: index, %meta: buffer, %qn_b: buffer, %kn_b: buffer, %a_b: buffer, %b_b: buffer, %alog_b: buffer, %dtb_b: buffer, %a_out_b: buffer, %l_out_b: buffer, %g_out_b: buffer) {
+} launch(%T_a: index, %S_a: index, %nc_cap_a: index, %meta: buffer, %qn_b: buffer, %kn_b: buffer, %a_b: buffer, %b_b: buffer, %alog_b: buffer, %dtb_b: buffer, %a_out_b: buffer, %l_out_b: buffer, %g_out_b: buffer, %qp_b: buffer, %kp_b: buffer, %kt_b: buffer) {
   %qn_buf, %kn_buf, %a_out, %l_out, %g_out = buffer.assume.noalias %qn_b, %kn_b, %a_out_b, %l_out_b, %g_out_b : buffer, buffer, buffer, buffer, buffer
   %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
   %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
@@ -4870,15 +4870,15 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_wy_prep32") @agnes_gdn_wy
       %gov = buffer.view %g_out[%o0] : buffer -> view<[%nc_cap]x48x128xf32>
 
       // LDS: k_lds[32, 132] f16 (8448 B) + q_lds[32, 132] f16 (8448 B) + m_lds[32, 34] f32 (4352 B) + g_lds[64] f32 (256 B) = 21,504 B (2 WGs/CU!)
-      %ks_sz = index.constant 8448 : offset
+      %ks_sz = index.constant 8704 : offset
       %m_sz = index.constant 4352 : offset
       %g_sz = index.constant 256 : offset
       %k_buf = buffer.alloca<workgroup> align(16) %ks_sz : buffer
       %q_buf = buffer.alloca<workgroup> align(16) %ks_sz : buffer
       %m_buf = buffer.alloca<workgroup> align(16) %m_sz : buffer
       %g_buf = buffer.alloca<workgroup> align(16) %g_sz : buffer
-      %k_lds = buffer.view %k_buf[%o0] : buffer -> view<32x132xf16>
-      %q_lds = buffer.view %q_buf[%o0] : buffer -> view<32x132xf16>
+      %k_lds = buffer.view %k_buf[%o0] : buffer -> view<32x136xf16>
+      %q_lds = buffer.view %q_buf[%o0] : buffer -> view<32x136xf16>
       %t10_lds = buffer.view %q_buf[%o0] : buffer -> view<16x16xf32>
       %m_lds = buffer.view %m_buf[%o0] : buffer -> view<32x34xf32>
       %g_lds = buffer.view %g_buf[%o0] : buffer -> view<64xf32>
@@ -4964,10 +4964,52 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_wy_prep32") @agnes_gdn_wy
         } else {
           scf.yield %z8_h, %z8_h : vector<8xf16>, vector<8xf16>
         }
-        vector.store %kv8, %k_lds[%lr, %ld_k8] : vector<8xf16>, view<32x132xf16>
-        vector.store %qv8, %q_lds[%lr, %ld_k8] : vector<8xf16>, view<32x132xf16>
+        vector.store %kv8, %k_lds[%lr, %ld_k8] : vector<8xf16>, view<32x136xf16>
+        vector.store %qv8, %q_lds[%lr, %ld_k8] : vector<8xf16>, view<32x136xf16>
       }
       kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+      // Each key head is shared by three value heads. Assign one layout
+      // to each, avoiding duplicate stores and inter-workgroup communication.
+      %role = index.rem %vh, %c3 : index
+      %write_q = index.cmp eq, %role, %c0 : index
+      %write_k = index.cmp eq, %role, %c1 : index
+      %write_t = index.cmp eq, %role, %c2 : index
+      %prow = index.rem %tid, %c32 : index
+      %pc = index.div %tid, %c32 : index
+      scf.if %write_q {
+        %pkv = buffer.view %qp_b[%o0] : buffer -> view<[%nc_cap]x16x8x32x16xf16>
+        scf.for %shift = [%c0 to %c8 step %c4] unroll {
+          %ps = index.add %pc, %shift : index
+          %pg = index.assume %ps [range(%ps, 0, 7)] : index
+          %base = index.mul %pg, %c16 : index
+          %vals = vector.load %q_lds[%prow, %base] : view<32x136xf16> -> vector<16xf16>
+          vector.store %vals, %pkv[%cslot, %kh, %pg, %prow, %c0] : vector<16xf16>, view<[%nc_cap]x16x8x32x16xf16>
+        }
+      }
+      scf.if %write_k {
+        %pkv = buffer.view %kp_b[%o0] : buffer -> view<[%nc_cap]x16x8x32x16xf16>
+        scf.for %shift = [%c0 to %c8 step %c4] unroll {
+          %ps = index.add %pc, %shift : index
+          %pg = index.assume %ps [range(%ps, 0, 7)] : index
+          %base = index.mul %pg, %c16 : index
+          %vals = vector.load %k_lds[%prow, %base] : view<32x136xf16> -> vector<16xf16>
+          vector.store %vals, %pkv[%cslot, %kh, %pg, %prow, %c0] : vector<16xf16>, view<[%nc_cap]x16x8x32x16xf16>
+        }
+      }
+      scf.if %write_t {
+        %ptv = buffer.view %kt_b[%o0] : buffer -> view<[%nc_cap]x16x128x32xf16>
+        scf.for %st = [%c0 to %c32 step %c8] unroll {
+          %start = index.assume %st [range(%st, 0, 24)] : index
+          %init_v = vector.splatf 0.0 : vector<8xf16>
+          %values = scf.for %j = [%c0 to %c8 step %c1](%vec = %init_v : vector<8xf16>) -> (vector<8xf16>) unroll {
+            %pr = index.add %start, %j : index
+            %v = view.load %k_lds[%pr, %tid] : view<32x136xf16> -> f16
+            %add_v = vector.insert %v into %vec[%j] : f16, vector<8xf16>
+            scf.yield %add_v : vector<8xf16>
+          }
+          vector.store %values, %ptv[%cslot, %kh, %tid, %start] : vector<8xf16>, view<[%nc_cap]x16x128x32xf16>
+        }
+      }
 
       // 2b. Wave 0 writes precomputed exp(G), beta, exp(G_end - G), exp(G_end) to g_out[cslot, vh, 0..127]
       scf.if %is_w0 {
@@ -4989,9 +5031,9 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_wy_prep32") @agnes_gdn_wy
 
       // 3. KK = K @ K^T and QK = Q @ K^T (16 WMMAs/wave total!)
       %kk_acc, %qk_acc = scf.for %ks = [%c0 to %c128 step %c16](%a_kk = %init_f : vector<8xf32>, %a_qk = %init_f : vector<8xf32>) -> (vector<8xf32>, vector<8xf32>) unroll {
-        %fk_l_v = vector.load %k_lds[%wr_row, %ks] : view<32x132xf16> -> vector<16xf16>
-        %fq_l_v = vector.load %q_lds[%wr_row, %ks] : view<32x132xf16> -> vector<16xf16>
-        %fk_r_v = vector.load %k_lds[%wc_row, %ks] : view<32x132xf16> -> vector<16xf16>
+        %fk_l_v = vector.load %k_lds[%wr_row, %ks] : view<32x136xf16> -> vector<16xf16>
+        %fq_l_v = vector.load %q_lds[%wr_row, %ks] : view<32x136xf16> -> vector<16xf16>
+        %fk_r_v = vector.load %k_lds[%wc_row, %ks] : view<32x136xf16> -> vector<16xf16>
         %fkl = vector.fragment<lhs> %fk_l_v shape [%c16, %c16] : vector<16xf16>
         %fql = vector.fragment<lhs> %fq_l_v shape [%c16, %c16] : vector<16xf16>
         %fkr = vector.fragment<rhs> %fk_r_v shape [%c16, %c16] : vector<16xf16>
@@ -5126,7 +5168,7 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
   %c1 = index.constant 1 : index
   %th = index.constant 128 : index
   kernel.launch.config workgroups(%c192, %S, %c1) workgroup_size(%th, %c1, %c1) : index
-} launch(%T_a: index, %S_a: index, %nc_cap_a: index, %gdn_idx_a: index, %meta: buffer, %origins: buffer, %arena: buffer, %qn_b: buffer, %kn_b: buffer, %vn_b: buffer, %a_in_b: buffer, %l_in_b: buffer, %g_in_b: buffer, %raw_out_b: buffer) {
+} launch(%T_a: index, %S_a: index, %nc_cap_a: index, %gdn_idx_a: index, %meta: buffer, %origins: buffer, %arena: buffer, %qn_b: buffer, %kn_b: buffer, %vn_b: buffer, %a_in_b: buffer, %l_in_b: buffer, %g_in_b: buffer, %raw_out_b: buffer, %trans_b: buffer) {
   %qn_buf, %kn_buf, %vn_buf, %a_in, %l_in, %g_in, %out_buf = buffer.assume.noalias %qn_b, %kn_b, %vn_b, %a_in_b, %l_in_b, %g_in_b, %raw_out_b : buffer, buffer, buffer, buffer, buffer, buffer, buffer
   %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
   %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
@@ -5210,11 +5252,11 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
     %sk2 = index.add %sk0, %c32 : index
     %sk3 = index.add %sk0, %c48 : index
 
-    %qnv = buffer.view %qn_buf[%o0] : buffer -> view<[%T]x16x16x8xf16>
-    %knv = buffer.view %kn_buf[%o0] : buffer -> view<[%T]x16x16x8xf16>
+    %qnv = buffer.view %qn_buf[%o0] : buffer -> view<[%nc_cap]x16x8x32x16xf16>
+    %knv = buffer.view %kn_buf[%o0] : buffer -> view<[%nc_cap]x16x8x32x16xf16>
     %vnv = buffer.view %vn_buf[%o0] : buffer -> view<[%T]x48x128xf16>
-    %aiv = buffer.view %a_in[%o0] : buffer -> view<[%nc_cap]x48x32x4x8xf16>
-    %liv = buffer.view %l_in[%o0] : buffer -> view<[%nc_cap]x48x32x4x8xf16>
+    %aiv = buffer.view %a_in[%o0] : buffer -> view<[%nc_cap]x48x32x32xf16>
+    %liv = buffer.view %l_in[%o0] : buffer -> view<[%nc_cap]x48x32x32xf16>
     %giv = buffer.view %g_in[%o0] : buffer -> view<[%nc_cap]x48x128xf32>
     %ov = buffer.view %out_buf[%o0] : buffer -> view<[%T]x48x128xf32>
 
@@ -5227,20 +5269,17 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
     //   g_lds[128]     f32 (  512 B: [0..31]=exp(G), [32..63]=beta, [64..95]=exp(G_end-G), [96]=exp(G_end))
     // Total = 30,464 B (< 32 KB -> 2 WGs/CU, 8 waves/CU!)
     %ks_sz = index.constant 8704 : offset
-    %al_sz = index.constant 2304 : offset
+    %al_sz = index.constant 2560 : offset
     %g_sz = index.constant 512 : offset
-    %k_buf = buffer.alloca<workgroup> align(16) %ks_sz : buffer
-    %q_buf = buffer.alloca<workgroup> align(16) %ks_sz : buffer
+    %q_sz = index.constant 9216 : offset
     %s_buf = buffer.alloca<workgroup> align(16) %ks_sz : buffer
     %a_buf = buffer.alloca<workgroup> align(16) %al_sz : buffer
     %u_buf = buffer.alloca<workgroup> align(16) %al_sz : buffer
     %g_buf = buffer.alloca<workgroup> align(16) %g_sz : buffer
-    %k_lds = buffer.view %k_buf[%o0] : buffer -> view<32x132xf16>
-    %q_lds = buffer.view %q_buf[%o0] : buffer -> view<32x132xf16>
-    %kt_lds = buffer.view %q_buf[%o0] : buffer -> view<128x34xf16>
-    %s_lds = buffer.view %s_buf[%o0] : buffer -> view<32x132xf16>
-    %al_lds = buffer.view %a_buf[%o0] : buffer -> view<32x36xf16>
-    %u_lds = buffer.view %u_buf[%o0] : buffer -> view<32x36xf16>
+    %trans = buffer.view %trans_b[%o0] : buffer -> view<[%nc_cap]x16x128x32xf16>
+    %s_lds = buffer.view %s_buf[%o0] : buffer -> view<32x136xf16>
+    %al_lds = buffer.view %a_buf[%o0] : buffer -> view<32x40xf16>
+    %u_lds = buffer.view %u_buf[%o0] : buffer -> view<32x40xf16>
     %g_lds = buffer.view %g_buf[%o0] : buffer -> view<128xf32>
 
     %z32 = scalar.constant 0 : i32
@@ -5298,28 +5337,7 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
       // Stage 1: Load g_lds[128], a_lds[32, 32], k_lds[32, 128], q_lds[32, 128], and truncate S -> s_lds[32, 128]
       %gv_t = view.load %giv[%cslot, %vh, %tid] : view<[%nc_cap]x48x128xf32> -> f32
       view.store %gv_t, %g_lds[%tid] : f32, view<128xf32>
-      %av8 = vector.load %aiv[%cslot, %vh, %al_r, %al_g, %c0] : view<[%nc_cap]x48x32x4x8xf16> -> vector<8xf16>
-      vector.store %av8, %al_lds[%al_r, %al_c8] : vector<8xf16>, view<32x36xf16>
-      scf.for %p = [%c0 to %c4 step %c1] {
-        %p8 = index.mul %p, %c8 : index
-        %lr = index.add %p8, %ld_r0 : index
-        %in_c = index.cmp ult, %lr, %len_c : index
-        %t0 = index.add %beg, %c_beg : index
-        %t_r = index.add %t0, %lr : index
-        %in_t_b = index.cmp ult, %t_r, %T : index
-        %ok_tk = scalar.andi %in_c, %in_t_b : i1
-        %kv8, %qv8 = scf.if %ok_tk -> (vector<8xf16>, vector<8xf16>) {
-          %t = index.assume %t_r [lt(%t_r, %T)] : index
-          %k8 = vector.load %knv[%t, %kh, %ld_g, %c0] : view<[%T]x16x16x8xf16> -> vector<8xf16>
-          %q8 = vector.load %qnv[%t, %kh, %ld_g, %c0] : view<[%T]x16x16x8xf16> -> vector<8xf16>
-          scf.yield %k8, %q8 : vector<8xf16>, vector<8xf16>
-        } else {
-          scf.yield %z8_h, %z8_h : vector<8xf16>, vector<8xf16>
-        }
-        vector.store %kv8, %k_lds[%lr, %ld_k8] : vector<8xf16>, view<32x132xf16>
-        vector.store %qv8, %q_lds[%lr, %ld_k8] : vector<8xf16>, view<32x132xf16>
-      }
-      scf.for %i = [%c0 to %c8 step %c1] {
+      scf.for %i = [%c0 to %c8 step %c1] unroll {
         %i2 = index.mul %i, %c2 : index
         %rloc = index.add %i2, %lhalf : index
         %vl = index.add %wy16, %rloc : index
@@ -5331,18 +5349,19 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
         %h1 = scalar.fptrunc %e1 : f32 to f16
         %h2 = scalar.fptrunc %e2 : f32 to f16
         %h3 = scalar.fptrunc %e3 : f32 to f16
-        view.store %h0, %s_lds[%vl, %sk0] : f16, view<32x132xf16>
-        view.store %h1, %s_lds[%vl, %sk1] : f16, view<32x132xf16>
-        view.store %h2, %s_lds[%vl, %sk2] : f16, view<32x132xf16>
-        view.store %h3, %s_lds[%vl, %sk3] : f16, view<32x132xf16>
+        view.store %h0, %s_lds[%vl, %sk0] : f16, view<32x136xf16>
+        view.store %h1, %s_lds[%vl, %sk1] : f16, view<32x136xf16>
+        view.store %h2, %s_lds[%vl, %sk2] : f16, view<32x136xf16>
+        view.store %h3, %s_lds[%vl, %sk3] : f16, view<32x136xf16>
       }
       kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
 
       // Stage 2: KS = K @ S^T and QS = Q @ S^T (16 WMMAs/wave, sharing s_lds!)
       %ks_acc, %qs_acc = scf.for %ks = [%c0 to %c128 step %c16](%a_ks = %init_f : vector<8xf32>, %a_qs = %init_f : vector<8xf32>) -> (vector<8xf32>, vector<8xf32>) unroll {
-        %fk_v = vector.load %k_lds[%wr_row, %ks] : view<32x132xf16> -> vector<16xf16>
-        %fq_v = vector.load %q_lds[%wr_row, %ks] : view<32x132xf16> -> vector<16xf16>
-        %fs_v = vector.load %s_lds[%wc_row, %ks] : view<32x132xf16> -> vector<16xf16>
+        %kp = index.div %ks, %c16 : index
+        %fk_v = vector.load %knv[%cslot, %kh, %kp, %wr_row, %c0] : view<[%nc_cap]x16x8x32x16xf16> -> vector<16xf16>
+        %fq_v = vector.load %qnv[%cslot, %kh, %kp, %wr_row, %c0] : view<[%nc_cap]x16x8x32x16xf16> -> vector<16xf16>
+        %fs_v = vector.load %s_lds[%wc_row, %ks] : view<32x136xf16> -> vector<16xf16>
         %fk = vector.fragment<lhs> %fk_v shape [%c16, %c16] : vector<16xf16>
         %fq = vector.fragment<lhs> %fq_v shape [%c16, %c16] : vector<16xf16>
         %fs = vector.fragment<rhs> %fs_v shape [%c16, %c16] : vector<16xf16>
@@ -5352,14 +5371,14 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
       }
 
       // Compute RHS^T[wc_row, ri] = beta[ri] * (V[ri, v] - exp(G[ri]) * KS[ri, v]) -> u_lds! (ZERO expf!)
-      scf.for %i = [%c0 to %c8 step %c1] {
+      scf.for %i = [%c0 to %c8 step %c1] unroll {
         %i2 = index.mul %i, %c2 : index
         %rloc = index.add %i2, %lhalf : index
         %ri = index.add %wy16, %rloc : index
         %in_c = index.cmp ult, %ri, %len_c : index
-        %rh_h = scf.if %in_c -> (f16) {
           %t0 = index.add %beg, %c_beg : index
-          %t_r = index.add %t0, %ri : index
+          %iraw = scf.select %in_c, %ri, %c0 : index
+          %t_r = index.add %t0, %iraw : index
           %t = index.assume %t_r [lt(%t_r, %T)] : index
           %vh_v = view.load %vnv[%t, %vh, %v_glob] : view<[%T]x48x128xf16> -> f16
           %vf = scalar.extf %vh_v : f16 to f32
@@ -5371,52 +5390,63 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
           %diff = scalar.subf %vf, %pred : f32
           %rhs = scalar.mulf %bi, %diff : f32
           %rh = scalar.fptrunc %rhs : f32 to f16
-          scf.yield %rh : f16
-        } else {
-          scf.yield %zh : f16
-        }
-        view.store %rh_h, %u_lds[%wc_row, %ri] : f16, view<32x36xf16>
+        %rh_h = scf.select %in_c, %rh, %zh : f16
+        view.store %rh_h, %u_lds[%wc_row, %ri] : f16, view<32x40xf16>
       }
       kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
 
       // Stage 3: U = A @ RHS (2 WMMAs/wave), then load L_qk into al_lds & transpose K -> kt_lds (in q_buf!)
       %u_acc = scf.for %ks = [%c0 to %c32 step %c16](%acc = %init_f : vector<8xf32>) -> (vector<8xf32>) unroll {
-        %fa_v = vector.load %al_lds[%wr_row, %ks] : view<32x36xf16> -> vector<16xf16>
-        %fb_v = vector.load %u_lds[%wc_row, %ks] : view<32x36xf16> -> vector<16xf16>
+        %fa_v = vector.load %aiv[%cslot, %vh, %wr_row, %ks] : view<[%nc_cap]x48x32x32xf16> -> vector<16xf16>
+        %fb_v = vector.load %u_lds[%wc_row, %ks] : view<32x40xf16> -> vector<16xf16>
         %fa = vector.fragment<lhs> %fa_v shape [%c16, %c16] : vector<16xf16>
         %fb = vector.fragment<rhs> %fb_v shape [%c16, %c16] : vector<16xf16>
         %nacc = vector.mma %fa, %fb, %acc : vector<16xf16>, vector<16xf16>, vector<8xf32>
         scf.yield %nacc : vector<8xf32>
       }
-      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
-
-      // Store U^T -> u_lds AND load L_qk -> al_lds AND transpose K -> kt_lds (all independent!)
-      %lv8 = vector.load %liv[%cslot, %vh, %al_r, %al_g, %c0] : view<[%nc_cap]x48x32x4x8xf16> -> vector<8xf16>
-      vector.store %lv8, %al_lds[%al_r, %al_c8] : vector<8xf16>, view<32x36xf16>
-      scf.for %i = [%c0 to %c8 step %c1] {
+      // Separate U and RHS, no write-after-read dependency.
+      %ue_lds = buffer.view %s_buf[%o0] : buffer -> view<32x40xf16>
+      scf.for %i = [%c0 to %c8 step %c1] unroll {
         %i2 = index.mul %i, %c2 : index
         %rloc = index.add %i2, %lhalf : index
         %ri = index.add %wy16, %rloc : index
         %uv = vector.extract %u_acc[%i] : vector<8xf32> -> f32
         %uh = scalar.fptrunc %uv : f32 to f16
-        view.store %uh, %u_lds[%wc_row, %ri] : f16, view<32x36xf16>
-      }
-      scf.for %ii = [%c0 to %c32 step %c1] {
-        %kv = view.load %k_lds[%ii, %tid] : view<32x132xf16> -> f16
-        view.store %kv, %kt_lds[%tid, %ii] : f16, view<128x34xf16>
+        view.store %uh, %al_lds[%wc_row, %ri] : f16, view<32x40xf16>
+        %de_ix = index.add %ri, %c64 : index
+        %de = view.load %g_lds[%de_ix] : view<128xf32> -> f32
+        %ue = scalar.mulf %uv, %de : f32
+        %ueh = scalar.fptrunc %ue : f32 to f16
+        view.store %ueh, %ue_lds[%wc_row, %ri] : f16, view<32x40xf16>
       }
       kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
 
       // Stage 4: O = exp(G) * QS + L_qk @ U (2 WMMAs) -> store O, then scale U -> U_end in u_lds & S = exp(G_end)*S + U_end^T @ K (8 WMMAs!)
       %lu_acc = scf.for %ks = [%c0 to %c32 step %c16](%acc = %init_f : vector<8xf32>) -> (vector<8xf32>) unroll {
-        %fl_v = vector.load %al_lds[%wr_row, %ks] : view<32x36xf16> -> vector<16xf16>
-        %fu_v = vector.load %u_lds[%wc_row, %ks] : view<32x36xf16> -> vector<16xf16>
+        %fl_v = vector.load %liv[%cslot, %vh, %wr_row, %ks] : view<[%nc_cap]x48x32x32xf16> -> vector<16xf16>
+        %fu_v = vector.load %al_lds[%wc_row, %ks] : view<32x40xf16> -> vector<16xf16>
         %fl = vector.fragment<lhs> %fl_v shape [%c16, %c16] : vector<16xf16>
         %fu = vector.fragment<rhs> %fu_v shape [%c16, %c16] : vector<16xf16>
         %nacc = vector.mma %fl, %fu, %acc : vector<16xf16>, vector<16xf16>, vector<8xf32>
         scf.yield %nacc : vector<8xf32>
       }
-      scf.for %i = [%c0 to %c8 step %c1] {
+      %whole = index.cmp eq, %len_c, %c32 : index
+      scf.if %whole {
+      scf.for %i = [%c0 to %c8 step %c1] unroll {
+        %i2 = index.mul %i, %c2 : index
+        %rloc = index.add %i2, %lhalf : index
+        %ri = index.add %wy16, %rloc : index
+          %t0 = index.add %beg, %c_beg : index
+          %t_r = index.add %t0, %ri : index
+          %t = index.assume %t_r [lt(%t_r, %T)] : index
+          %dec = view.load %g_lds[%ri] : view<128xf32> -> f32
+          %qsv = vector.extract %qs_acc[%i] : vector<8xf32> -> f32
+          %luv = vector.extract %lu_acc[%i] : vector<8xf32> -> f32
+          %out_v = scalar.fmaf %dec, %qsv, %luv : f32
+          view.store %out_v, %ov[%t, %vh, %v_glob] : f32, view<[%T]x48x128xf32>
+      }
+      } else {
+      scf.for %i = [%c0 to %c8 step %c1] unroll {
         %i2 = index.mul %i, %c2 : index
         %rloc = index.add %i2, %lhalf : index
         %ri = index.add %wy16, %rloc : index
@@ -5432,21 +5462,9 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
           view.store %out_v, %ov[%t, %vh, %v_glob] : f32, view<[%T]x48x128xf32>
         }
       }
+      }
       // Write U_end^T directly into al_lds[wc_row, ri] (no extra barrier needed before writing al_lds because lu_acc is done — wait: other waves might still read al_lds! Put 1 barrier OR reuse s_lds[32, 36]!)
       // Use s_lds[32, 36] (s_lds hasn't been read since Stage 2, 2 barriers ago -> ZERO extra barrier needed!!)
-      %ue_lds = buffer.view %s_buf[%o0] : buffer -> view<32x36xf16>
-      scf.for %i = [%c0 to %c8 step %c1] {
-        %i2 = index.mul %i, %c2 : index
-        %rloc = index.add %i2, %lhalf : index
-        %ri = index.add %wy16, %rloc : index
-        %de_ix = index.add %ri, %c64 : index
-        %de = view.load %g_lds[%de_ix] : view<128xf32> -> f32
-        %uv = vector.extract %u_acc[%i] : vector<8xf32> -> f32
-        %ue = scalar.mulf %uv, %de : f32
-        %ueh = scalar.fptrunc %ue : f32 to f16
-        view.store %ueh, %ue_lds[%wc_row, %ri] : f16, view<32x36xf16>
-      }
-      kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
 
       %dec_end = view.load %g_lds[%c96] : view<128xf32> -> f32
       %dec_end_v = vector.splat %dec_end : vector<8xf32>
@@ -5463,11 +5481,11 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
           %a0 = %s0_sc : vector<8xf32>, %a1 = %s1_sc : vector<8xf32>,
           %a2 = %s2_sc : vector<8xf32>, %a3 = %s3_sc : vector<8xf32>
       ) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) unroll {
-        %fu_v = vector.load %ue_lds[%wr_row, %ks] : view<32x36xf16> -> vector<16xf16>
-        %fk0_v = vector.load %kt_lds[%sk0, %ks] : view<128x34xf16> -> vector<16xf16>
-        %fk1_v = vector.load %kt_lds[%sk1, %ks] : view<128x34xf16> -> vector<16xf16>
-        %fk2_v = vector.load %kt_lds[%sk2, %ks] : view<128x34xf16> -> vector<16xf16>
-        %fk3_v = vector.load %kt_lds[%sk3, %ks] : view<128x34xf16> -> vector<16xf16>
+        %fu_v = vector.load %ue_lds[%wr_row, %ks] : view<32x40xf16> -> vector<16xf16>
+        %fk0_v = vector.load %trans[%cslot, %kh, %sk0, %ks] : view<[%nc_cap]x16x128x32xf16> -> vector<16xf16>
+        %fk1_v = vector.load %trans[%cslot, %kh, %sk1, %ks] : view<[%nc_cap]x16x128x32xf16> -> vector<16xf16>
+        %fk2_v = vector.load %trans[%cslot, %kh, %sk2, %ks] : view<[%nc_cap]x16x128x32xf16> -> vector<16xf16>
+        %fk3_v = vector.load %trans[%cslot, %kh, %sk3, %ks] : view<[%nc_cap]x16x128x32xf16> -> vector<16xf16>
         %fu = vector.fragment<lhs> %fu_v shape [%c16, %c16] : vector<16xf16>
         %fk0 = vector.fragment<rhs> %fk0_v shape [%c16, %c16] : vector<16xf16>
         %fk1 = vector.fragment<rhs> %fk1_v shape [%c16, %c16] : vector<16xf16>
@@ -5484,7 +5502,7 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
     }
 
     // Store final FP32 state S[32, 128] back to arena
-    scf.for %i = [%c0 to %c8 step %c1] {
+    scf.for %i = [%c0 to %c8 step %c1] unroll {
       %i2 = index.mul %i, %c2 : index
       %rloc = index.add %i2, %lhalf : index
       %vl = index.add %wy16, %rloc : index
@@ -16202,6 +16220,15 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %sz_gdn_wy_g_s = index.constant 24576 : offset
   %sz_gdn_wy_g = index.scale %gdn_nc_cap, %sz_gdn_wy_g_s : index, offset -> offset
   %gdn_wy_g = buffer.alloca<global> align(256) %sz_gdn_wy_g : buffer
+  %sz_gdn_q_tiles_s = index.constant 131072 : offset
+  %sz_gdn_q_tiles = index.scale %gdn_nc_cap, %sz_gdn_q_tiles_s : index, offset -> offset
+  %gdn_q_tiles = buffer.alloca<global> align(256) %sz_gdn_q_tiles : buffer
+  %sz_gdn_k_tiles_s = index.constant 131072 : offset
+  %sz_gdn_k_tiles = index.scale %gdn_nc_cap, %sz_gdn_k_tiles_s : index, offset -> offset
+  %gdn_k_tiles = buffer.alloca<global> align(256) %sz_gdn_k_tiles : buffer
+  %sz_gdn_kt_s = index.constant 131072 : offset
+  %sz_gdn_kt = index.scale %gdn_nc_cap, %sz_gdn_kt_s : index, offset -> offset
+  %gdn_kt = buffer.alloca<global> align(256) %sz_gdn_kt : buffer
   %sz_logits_s = index.constant 993280 : offset
   %sz_logits = index.scale %S, %sz_logits_s : index, offset -> offset
   %logits = buffer.alloca<global> align(256) %sz_logits : buffer
@@ -16312,8 +16339,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l0_gnw = command.parameter %weights, "l0.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_0, %metadata, %origins, %arena, %tmp_a, %l0_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l0_gal, %l0_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_0, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l0_gal, %l0_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_0, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_0, %metadata, %origins, %arena, %tmp_a, %l0_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_0, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l0_gal, %l0_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -16539,8 +16566,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l1_gnw = command.parameter %weights, "l1.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_1, %metadata, %origins, %arena, %tmp_a, %l1_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l1_gal, %l1_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_1, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l1_gal, %l1_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_1, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_1, %metadata, %origins, %arena, %tmp_a, %l1_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_1, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l1_gal, %l1_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -16739,8 +16766,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l2_gnw = command.parameter %weights, "l2.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_2, %metadata, %origins, %arena, %tmp_a, %l2_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l2_gal, %l2_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_2, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l2_gal, %l2_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_2, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_2, %metadata, %origins, %arena, %tmp_a, %l2_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_2, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l2_gal, %l2_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -17165,8 +17192,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l4_gnw = command.parameter %weights, "l4.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_3, %metadata, %origins, %arena, %tmp_a, %l4_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l4_gal, %l4_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_3, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l4_gal, %l4_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_3, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_3, %metadata, %origins, %arena, %tmp_a, %l4_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_3, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l4_gal, %l4_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -17365,8 +17392,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l5_gnw = command.parameter %weights, "l5.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_4, %metadata, %origins, %arena, %tmp_a, %l5_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l5_gal, %l5_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_4, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l5_gal, %l5_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_4, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_4, %metadata, %origins, %arena, %tmp_a, %l5_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_4, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l5_gal, %l5_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -17566,8 +17593,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l6_gnw = command.parameter %weights, "l6.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_5, %metadata, %origins, %arena, %tmp_a, %l6_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l6_gal, %l6_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_5, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l6_gal, %l6_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_5, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_5, %metadata, %origins, %arena, %tmp_a, %l6_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_5, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l6_gal, %l6_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -17992,8 +18019,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l8_gnw = command.parameter %weights, "l8.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_6, %metadata, %origins, %arena, %tmp_a, %l8_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l8_gal, %l8_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_6, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l8_gal, %l8_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_6, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_6, %metadata, %origins, %arena, %tmp_a, %l8_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_6, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l8_gal, %l8_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -18192,8 +18219,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l9_gnw = command.parameter %weights, "l9.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_7, %metadata, %origins, %arena, %tmp_a, %l9_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l9_gal, %l9_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_7, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l9_gal, %l9_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_7, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_7, %metadata, %origins, %arena, %tmp_a, %l9_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_7, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l9_gal, %l9_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -18392,8 +18419,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l10_gnw = command.parameter %weights, "l10.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_8, %metadata, %origins, %arena, %tmp_a, %l10_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l10_gal, %l10_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_8, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l10_gal, %l10_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_8, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_8, %metadata, %origins, %arena, %tmp_a, %l10_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_8, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l10_gal, %l10_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -18818,8 +18845,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l12_gnw = command.parameter %weights, "l12.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_9, %metadata, %origins, %arena, %tmp_a, %l12_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l12_gal, %l12_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_9, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l12_gal, %l12_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_9, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_9, %metadata, %origins, %arena, %tmp_a, %l12_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_9, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l12_gal, %l12_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -19018,8 +19045,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l13_gnw = command.parameter %weights, "l13.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_10, %metadata, %origins, %arena, %tmp_a, %l13_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l13_gal, %l13_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_10, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l13_gal, %l13_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_10, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_10, %metadata, %origins, %arena, %tmp_a, %l13_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_10, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l13_gal, %l13_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -19218,8 +19245,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l14_gnw = command.parameter %weights, "l14.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_11, %metadata, %origins, %arena, %tmp_a, %l14_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l14_gal, %l14_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_11, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l14_gal, %l14_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_11, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_11, %metadata, %origins, %arena, %tmp_a, %l14_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_11, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l14_gal, %l14_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -19645,8 +19672,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l16_gnw = command.parameter %weights, "l16.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_12, %metadata, %origins, %arena, %tmp_a, %l16_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l16_gal, %l16_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_12, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l16_gal, %l16_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_12, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_12, %metadata, %origins, %arena, %tmp_a, %l16_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_12, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l16_gal, %l16_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -19845,8 +19872,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l17_gnw = command.parameter %weights, "l17.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_13, %metadata, %origins, %arena, %tmp_a, %l17_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l17_gal, %l17_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_13, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l17_gal, %l17_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_13, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_13, %metadata, %origins, %arena, %tmp_a, %l17_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_13, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l17_gal, %l17_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -20045,8 +20072,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l18_gnw = command.parameter %weights, "l18.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_14, %metadata, %origins, %arena, %tmp_a, %l18_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l18_gal, %l18_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_14, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l18_gal, %l18_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_14, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_14, %metadata, %origins, %arena, %tmp_a, %l18_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_14, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l18_gal, %l18_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -20471,8 +20498,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l20_gnw = command.parameter %weights, "l20.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_15, %metadata, %origins, %arena, %tmp_a, %l20_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l20_gal, %l20_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_15, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l20_gal, %l20_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_15, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_15, %metadata, %origins, %arena, %tmp_a, %l20_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_15, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l20_gal, %l20_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -20671,8 +20698,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l21_gnw = command.parameter %weights, "l21.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_16, %metadata, %origins, %arena, %tmp_a, %l21_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l21_gal, %l21_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_16, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l21_gal, %l21_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_16, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_16, %metadata, %origins, %arena, %tmp_a, %l21_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_16, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l21_gal, %l21_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -20871,8 +20898,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l22_gnw = command.parameter %weights, "l22.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_17, %metadata, %origins, %arena, %tmp_a, %l22_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l22_gal, %l22_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_17, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l22_gal, %l22_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_17, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_17, %metadata, %origins, %arena, %tmp_a, %l22_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_17, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l22_gal, %l22_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -21297,8 +21324,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l24_gnw = command.parameter %weights, "l20.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_18, %metadata, %origins, %arena, %tmp_a, %l24_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l24_gal, %l24_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_18, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l24_gal, %l24_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_18, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_18, %metadata, %origins, %arena, %tmp_a, %l24_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_18, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l24_gal, %l24_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -21497,8 +21524,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l25_gnw = command.parameter %weights, "l21.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_19, %metadata, %origins, %arena, %tmp_a, %l25_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l25_gal, %l25_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_19, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l25_gal, %l25_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_19, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_19, %metadata, %origins, %arena, %tmp_a, %l25_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_19, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l25_gal, %l25_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -21697,8 +21724,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l26_gnw = command.parameter %weights, "l22.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_20, %metadata, %origins, %arena, %tmp_a, %l26_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l26_gal, %l26_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_20, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l26_gal, %l26_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_20, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_20, %metadata, %origins, %arena, %tmp_a, %l26_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_20, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l26_gal, %l26_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -22123,8 +22150,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l28_gnw = command.parameter %weights, "l20.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_21, %metadata, %origins, %arena, %tmp_a, %l28_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l28_gal, %l28_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_21, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l28_gal, %l28_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_21, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_21, %metadata, %origins, %arena, %tmp_a, %l28_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_21, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l28_gal, %l28_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -22323,8 +22350,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l29_gnw = command.parameter %weights, "l21.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_22, %metadata, %origins, %arena, %tmp_a, %l29_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l29_gal, %l29_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_22, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l29_gal, %l29_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_22, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_22, %metadata, %origins, %arena, %tmp_a, %l29_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_22, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l29_gal, %l29_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -22523,8 +22550,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l30_gnw = command.parameter %weights, "l22.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_23, %metadata, %origins, %arena, %tmp_a, %l30_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l30_gal, %l30_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_23, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l30_gal, %l30_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_23, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_23, %metadata, %origins, %arena, %tmp_a, %l30_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_23, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l30_gal, %l30_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -22949,8 +22976,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l32_gnw = command.parameter %weights, "l32.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_24, %metadata, %origins, %arena, %tmp_a, %l32_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l32_gal, %l32_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_24, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l32_gal, %l32_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_24, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_24, %metadata, %origins, %arena, %tmp_a, %l32_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_24, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l32_gal, %l32_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -23149,8 +23176,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l33_gnw = command.parameter %weights, "l33.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_25, %metadata, %origins, %arena, %tmp_a, %l33_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l33_gal, %l33_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_25, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l33_gal, %l33_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_25, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_25, %metadata, %origins, %arena, %tmp_a, %l33_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_25, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l33_gal, %l33_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -23350,8 +23377,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l34_gnw = command.parameter %weights, "l34.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_26, %metadata, %origins, %arena, %tmp_a, %l34_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l34_gal, %l34_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_26, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l34_gal, %l34_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_26, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_26, %metadata, %origins, %arena, %tmp_a, %l34_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_26, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l34_gal, %l34_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -23776,8 +23803,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l36_gnw = command.parameter %weights, "l36.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_27, %metadata, %origins, %arena, %tmp_a, %l36_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l36_gal, %l36_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_27, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l36_gal, %l36_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_27, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_27, %metadata, %origins, %arena, %tmp_a, %l36_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_27, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l36_gal, %l36_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -23976,8 +24003,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l37_gnw = command.parameter %weights, "l37.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_28, %metadata, %origins, %arena, %tmp_a, %l37_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l37_gal, %l37_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_28, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l37_gal, %l37_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_28, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_28, %metadata, %origins, %arena, %tmp_a, %l37_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_28, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l37_gal, %l37_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -24176,8 +24203,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l38_gnw = command.parameter %weights, "l38.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_29, %metadata, %origins, %arena, %tmp_a, %l38_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l38_gal, %l38_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_29, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l38_gal, %l38_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_29, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_29, %metadata, %origins, %arena, %tmp_a, %l38_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_29, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l38_gal, %l38_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -24602,8 +24629,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l40_gnw = command.parameter %weights, "l40.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_30, %metadata, %origins, %arena, %tmp_a, %l40_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l40_gal, %l40_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_30, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l40_gal, %l40_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_30, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_30, %metadata, %origins, %arena, %tmp_a, %l40_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_30, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l40_gal, %l40_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -24802,8 +24829,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l41_gnw = command.parameter %weights, "l41.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_31, %metadata, %origins, %arena, %tmp_a, %l41_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l41_gal, %l41_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_31, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l41_gal, %l41_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_31, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_31, %metadata, %origins, %arena, %tmp_a, %l41_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_31, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l41_gal, %l41_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -25002,8 +25029,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l42_gnw = command.parameter %weights, "l42.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_32, %metadata, %origins, %arena, %tmp_a, %l42_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l42_gal, %l42_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_32, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l42_gal, %l42_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_32, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_32, %metadata, %origins, %arena, %tmp_a, %l42_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_32, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l42_gal, %l42_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -25429,8 +25456,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l44_gnw = command.parameter %weights, "l44.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_33, %metadata, %origins, %arena, %tmp_a, %l44_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l44_gal, %l44_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_33, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l44_gal, %l44_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_33, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_33, %metadata, %origins, %arena, %tmp_a, %l44_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_33, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l44_gal, %l44_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -25629,8 +25656,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l45_gnw = command.parameter %weights, "l45.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_34, %metadata, %origins, %arena, %tmp_a, %l45_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l45_gal, %l45_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_34, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l45_gal, %l45_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_34, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_34, %metadata, %origins, %arena, %tmp_a, %l45_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_34, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l45_gal, %l45_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -25829,8 +25856,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l46_gnw = command.parameter %weights, "l46.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_35, %metadata, %origins, %arena, %tmp_a, %l46_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l46_gal, %l46_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_35, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l46_gal, %l46_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_35, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_35, %metadata, %origins, %arena, %tmp_a, %l46_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_35, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l46_gal, %l46_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -26255,8 +26282,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l48_gnw = command.parameter %weights, "l48.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_36, %metadata, %origins, %arena, %tmp_a, %l48_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l48_gal, %l48_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_36, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l48_gal, %l48_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_36, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_36, %metadata, %origins, %arena, %tmp_a, %l48_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_36, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l48_gal, %l48_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -26455,8 +26482,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l49_gnw = command.parameter %weights, "l49.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_37, %metadata, %origins, %arena, %tmp_a, %l49_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l49_gal, %l49_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_37, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l49_gal, %l49_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_37, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_37, %metadata, %origins, %arena, %tmp_a, %l49_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_37, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l49_gal, %l49_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -26655,8 +26682,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l50_gnw = command.parameter %weights, "l50.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_38, %metadata, %origins, %arena, %tmp_a, %l50_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l50_gal, %l50_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_38, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l50_gal, %l50_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_38, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_38, %metadata, %origins, %arena, %tmp_a, %l50_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_38, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l50_gal, %l50_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -27081,8 +27108,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l52_gnw = command.parameter %weights, "l52.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_39, %metadata, %origins, %arena, %tmp_a, %l52_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l52_gal, %l52_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_39, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l52_gal, %l52_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_39, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_39, %metadata, %origins, %arena, %tmp_a, %l52_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_39, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l52_gal, %l52_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -27281,8 +27308,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l53_gnw = command.parameter %weights, "l53.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_40, %metadata, %origins, %arena, %tmp_a, %l53_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l53_gal, %l53_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_40, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l53_gal, %l53_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_40, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_40, %metadata, %origins, %arena, %tmp_a, %l53_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_40, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l53_gal, %l53_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
@@ -27482,8 +27509,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l54_gnw = command.parameter %weights, "l54.gdn.norm" : view<512xi8>
   scf.if %use_gdn_chunk {
     kernel.launch @agnes_gdn_conv1d_norm_prefill[%T_t32, %S](%T, %S, %c_41, %metadata, %origins, %arena, %tmp_a, %l54_gcw, %gdn_qn, %gdn_kn, %gdn_vn) : [index, index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l54_gal, %l54_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer)
-    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_41, %metadata, %origins, %arena, %gdn_qn, %gdn_kn, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_wy_prep32[%T_t32, %S](%T, %S, %gdn_nc_cap, %metadata, %gdn_qn, %gdn_kn, %gdn_a, %gdn_b, %l54_gal, %l54_gdt, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %gdn_q_tiles, %gdn_k_tiles, %gdn_kt) : [index, index](index, index, index, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer, buffer, buffer, buffer, buffer, buffer)
+    kernel.launch @agnes_gdn_recur32_wmma[%S](%T, %S, %gdn_nc_cap, %c_41, %metadata, %origins, %arena, %gdn_q_tiles, %gdn_k_tiles, %gdn_vn, %gdn_wy_a, %gdn_wy_l, %gdn_wy_g, %tmp_d, %gdn_kt) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   } else {
     kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_41, %metadata, %origins, %arena, %tmp_a, %l54_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)
     kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_41, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %l54_gal, %l54_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)
