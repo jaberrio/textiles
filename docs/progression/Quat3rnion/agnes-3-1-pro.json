@@ -3,8 +3,8 @@
   "hardware": ["AMD Strix Halo", "gfx1151"],
   "charts": {
     "decode-c1": {
-      "title": "Weighted single-stream decode reaches 37.45 tokens per second",
-      "subtitle": "On the same Z13, BetterBench quick decode rose from 31.43 to 37.45 tok/s. Earlier points use a different workload.",
+      "title": "Optional Dyluhn drafting reaches 41.52 tokens per second",
+      "subtitle": "Weighted BetterBench quick decode on a 70 W Z13. The default reaches 37.45 tok/s. The seven-proposal profile reaches 41.52.",
       "metric": "Single-stream decode",
       "unit": "tokens per second",
       "milestones": [
@@ -14,14 +14,15 @@
         {"value": 25.08, "date": "2026-12-31", "author": "Quat3rnion", "label": "L20..23 dedup + 5 fusions", "stage": "W4-N16K16 dedup"},
         {"value": 27.03, "date": "2026-12-31", "author": "Quat3rnion", "label": "BF16 DFlash2 + t4 (d=3)", "stage": "DFlash2 BF16"},
         {"value": 29.61, "date": "2026-12-31", "pr": 70, "author": "Quat3rnion", "label": "DSpark + W4/FP8 DFlash2 (d=3)", "stage": "DSpark + W4/FP8"},
-        {"value": 37.45, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "FP8 + W4 verification, draft ranking", "stage": "Z13 70 W, weighted quick"}
+        {"value": 37.45, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "FP8 + W4 verification, draft ranking", "stage": "Z13 70 W, weighted quick"},
+        {"value": 41.52, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "Optional Dyluhn DFlash2", "stage": "Z13 70 W, depth 7"}
       ],
       "callouts": [
-        {"title": "40.26 tok/s on code", "text": "The 40 measured requests include reasoning. 27 reached the output cap while thinking, compared with 24 on stock.", "width": 440}
+        {"title": "Single-stream trade-off", "text": "The seven-proposal profile scored 41.52 tok/s with one stream. At four streams the default led 61.11 to 55.58 tok/s.", "width": 440}
       ],
       "footer": [
         "Through #70, dense prose (256 tokens, T=0) on Frame at 100 W. #73 uses a ROG Flow Z13 at 70 W.",
-        "#73 uses BetterBench --quick, five runs per category, default high reasoning, Halogen 0.27.1 and four slots."
+        "#73 used five runs per category, high reasoning and four slots. The last point switches from the default head to Dyluhn."
       ]
     },
     "decode": {

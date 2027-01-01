@@ -223,33 +223,37 @@
     }
   ],
   "loom_version": "0.3.0",
-  "tested_with": "halogen-flash-server 0.27.1, stock pool, 4 and 2 KV slots, context 131072, prefill 32768, draft depth 3. BetterBench 26.12.2.2 --quick C1 (40/40), synchronized C1/C2/C4 probes, cold 2K to 64K prefill, 32K and near-128K decode, 33048-token retrieval, image follow-up and disk restart. GPU kernel, draft, split and ring tests. Ordered diagnostic matched 169 logprob positions. Ordinary greedy text matched 13/15. IFEval subset only. No 20-pass run.",
+  "tested_with": "halogen-flash-server 0.27.1, stock pool, 4 KV slots, context 131072, prefill 32768. Default depth 3 and optional Dyluhn depth 7, BetterBench 26.12.2.2 --quick C1 (40/40 each), synchronized C1/C2/C4, cold 2K through 64K, 33048-token retrieval, image and text follow-ups. GPU selector, dense and routed verification checks. Dyluhn vs default matched 14/15 greedy cold replies. IFEval subset twice, Dyluhn 7/8 and 6/8 vs default 7/8 and 8/8. Default also tested at 2 slots, near 128K and across disk restart. No 20-pass run.",
   "reported": {
-    "commit": "25c7cc682f2653d759c190edf847d79d85e1ae20",
+    "commit": "622196f4c501fc5818e926e8c2a3aacab72ff479",
     "date": "2027-01-01",
     "halogen_version": "0.27.1",
     "machine": "ASUS ROG Flow Z13, Ryzen AI MAX+ 395, Radeon 8060S (gfx1151), 128 GB",
     "power_limit_w": 70,
-    "method": "PR #73, 4 slots, 131072 context, prefill 32768, draft depth 3, StrideKV s=4. Cold prefill over three uncached prompts (32945, 33006 and 33009 tokens, rounded mean length, pooled engine time). Weighted C1 BetterBench 26.12.2.2 --quick, five measured runs per category. C4 median of three synchronized groups, up to 80 tokens each per client, excluding each first token over the group decode interval.",
+    "method": "PR #73 optional Dyluhn profile (packing/prepare_dyluhn.py), draft depth 7, 4 slots, 131072 context, prefill 32768, StrideKV s=4. Measured 48b132f plus tests and docs only. Three cold prompts (32945, 33006 and 33009 tokens, rounded mean length, pooled engine time). Weighted C1 BetterBench 26.12.2.2 --quick, five measurements per category. C4 median of three synchronized groups, up to 80 tokens per client, excluding first tokens. The depth-3 default was faster at C4. Output quality equivalence remains unverified.",
     "weights": {
-      "variant": "w4-n16k16-dflash2-w4fp8",
+      "variant": "w4-n16k16-dyluhn-w4fp8-d7",
       "sources": [
         {
           "repository": "Quat3rnion/Agnes-3.1-Pro-Halogen-Loom",
           "revision": "87bc58b379be48aae7072ecf9f6c41ca7cd52a12"
+        },
+        {
+          "repository": "Dyluhn/Agnes-3.1-Pro-DFlash2",
+          "revision": "192efa07c2bf435f97929196131a57e446f7c0c6"
         }
       ]
     },
     "prefill": {
       "prompt_tokens": 32987,
-      "tokens_per_s": 1807.1
+      "tokens_per_s": 1770.3
     },
     "decode": {
-      "tokens_per_s": 37.45
+      "tokens_per_s": 41.52
     },
     "decode_many": {
       "streams": 4,
-      "tokens_per_s": 61.11
+      "tokens_per_s": 55.58
     }
   }
 }
