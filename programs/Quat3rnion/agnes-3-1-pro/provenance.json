@@ -6,6 +6,11 @@
       "github": "Quat3rnion"
     }
   ],
+  "contributors": [
+    {
+      "github": "jaberrio"
+    }
+  ],
   "license": "Apache-2.0",
   "derived_from": [
     {
@@ -213,14 +218,14 @@
     }
   ],
   "loom_version": "0.3.0",
-  "tested_with": "halogen-flash-server 0.27.1, stock pool, 4 and 2 KV slots, context 131072, prefill 32768, draft depth 3. BetterBench 26.12.2.2 --quick (40/40 prefill, 40/40 single-stream decode per build). Three matched cold 32K inputs, 33,048-token retrieval, native vision follow-up, simultaneous keys, split and draft ring tests. Controlled graph comparison matched all 169 logprob positions. Ordinary greedy response hashes matched 13/15 with two wording differences. Aggregate throughput, 20-pass decode and disk restart checks omitted.",
+  "tested_with": "halogen-flash-server 0.27.1, stock pool, 4 and 2 KV slots, context 131072, prefill 32768, draft depth 3. BetterBench 26.12.2.2 --quick C1 (40/40), synchronized C1/C2/C4 probes, cold 2K to 64K prefill, 32K and near-128K decode, 33048-token retrieval, image follow-up and disk restart. GPU kernel, draft, split and ring tests. Ordered diagnostic matched 169 logprob positions. Ordinary greedy text matched 13/15. IFEval subset only. No 20-pass run.",
   "reported": {
-    "commit": "70b2fb28b0e0123ea67a4a0c9443c79e363e6abf",
+    "commit": "25c7cc682f2653d759c190edf847d79d85e1ae20",
     "date": "2027-01-01",
     "halogen_version": "0.27.1",
     "machine": "ASUS ROG Flow Z13, Ryzen AI MAX+ 395, Radeon 8060S (gfx1151), 128 GB",
     "power_limit_w": 70,
-    "method": "PR #73, 4 slots, 131072 context, 32768 prefill, draft depth 3, StrideKV s=4. Cold 32K prefill over three uncached requests (32945, 33006 and 33009 tokens, rounded mean length, pooled engine time). Preliminary BetterBench 26.12.2.2 --quick, 5 measured passes per category for weighted C1 decode. No completed concurrency comparison.",
+    "method": "PR #73, 4 slots, 131072 context, prefill 32768, draft depth 3, StrideKV s=4. Cold prefill over three uncached prompts (32945, 33006 and 33009 tokens, rounded mean length, pooled engine time). Weighted C1 BetterBench 26.12.2.2 --quick, five measured runs per category. C4 median of three synchronized groups, up to 80 tokens each per client, excluding each first token over the group decode interval.",
     "weights": {
       "variant": "w4-n16k16-dflash2-w4fp8",
       "sources": [
@@ -232,10 +237,14 @@
     },
     "prefill": {
       "prompt_tokens": 32987,
-      "tokens_per_s": 1779.3
+      "tokens_per_s": 1807.1
     },
     "decode": {
-      "tokens_per_s": 31.72
+      "tokens_per_s": 37.45
+    },
+    "decode_many": {
+      "streams": 4,
+      "tokens_per_s": 61.11
     }
   }
 }
