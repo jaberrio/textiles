@@ -23815,6 +23815,8 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %last_T_t32 = scf.select %short, %c_2, %T_t32 : index
   %last_T_t64 = scf.select %short, %c_1, %T_t64 : index
   %last_P = index.mul %last_T, %c_10 : index
+  %last_whole_route = index.cmp ne, %last_T, %band_tokens : index
+  %last_split_route = index.cmp eq, %last_T, %band_tokens : index
   %use_gdn_chunk = scalar.andi %use_wmma, %S_le64 : i1
   %gdn_nc_raw = index.add %T_t32, %S : index
   %gdn_nc_cap = scf.select %use_gdn_chunk, %gdn_nc_raw, %c_1 : index
@@ -39795,13 +39797,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %l55_shguc = command.parameter %weights, "l55.sh.gu.wq" : view<1638400xi8>
   %l55_shgus = command.parameter %weights, "l55.sh.gu.wsc" : view<25600xi8>
   scf.if %use_moe_wmma {
-    scf.if %whole_route {
+    scf.if %last_whole_route {
     kernel.launch @agnes_route_sort_64[](%last_P, %ng_cap_64, %route_ids, %moe_groups, %moe_gc, %moe_rlist) : [](index, index, buffer, buffer, buffer, buffer)
     }
     scf.if %small_prefill {
     kernel.launch @agnes_wht128_quant_g256[%c_10, %last_T](%c_2560, %last_T, %last_T, %b_false, %b_false, %blk_in, %w4_xqh, %w4_xql, %w4_xsc) : [index, index](index, index, index, i1, i1, buffer, buffer, buffer, buffer)
     }
-    scf.if %whole_route {
+    scf.if %last_whole_route {
     kernel.launch @agnes_fused_gu64[%c_5, %ng_cap_64](%last_P, %c_1280, %c_10, %c_16, %last_T, %ng_cap_64, %moe_groups, %moe_gc, %moe_rlist, %w4_xqh, %w4_xsc, %l55_guc, %l55_gus, %moe_gu, %tmp_b, %tmp_a) : [index, index](index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<838860800xi8>, view<13107200xi8>, buffer, buffer, buffer)
     }
     scf.if %use_large_projection {
@@ -39820,7 +39822,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
     }
   }
   scf.if %use_moe_wmma {
-    scf.if %whole_route {
+    scf.if %last_whole_route {
     kernel.launch @agnes_moe_w4_wmma64[%c_10, %ng_cap_64](%last_P, %c_2560, %c_5, %c_8, %last_P, %ng_cap_64, %b_true, %b_true, %b_false, %moe_groups, %moe_gc, %moe_rlist, %moe_gu, %tmp_b, %tmp_a, %l55_dnc, %l55_dns, %moe_dn) : [index, index](index, index, index, index, index, index, i1, i1, i1, buffer, buffer, buffer, buffer, buffer, buffer, view<419430400xi8>, view<13107200xi8>, buffer)
     }
   } else {
@@ -39848,7 +39850,7 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %fhc_nw = command.parameter %weights, "final_hc.hc_norm" : view<40960xi8>
   scf.if %use_moe_wmma {
-    scf.if %split_route {
+    scf.if %last_split_route {
       kernel.launch @agnes_route_band[](%last_P, %band_groups, %band_pid0, %band_pairs, %route_ids, %moe_groups, %moe_gc, %moe_rlist) : [](index, index, index, index, buffer, buffer, buffer, buffer)
       kernel.launch @agnes_fused_gu64[%c_5, %band_groups](%last_P, %c_1280, %c_10, %c_16, %last_T, %band_groups, %moe_groups, %moe_gc, %moe_rlist, %w4_xqh, %w4_xsc, %l55_guc, %l55_gus, %moe_gu, %tmp_b, %w4_xql) : [index, index](index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<838860800xi8>, view<13107200xi8>, buffer, buffer, buffer)
       kernel.launch @agnes_moe_w4_wmma64[%c_10, %band_groups](%last_P, %c_2560, %c_5, %c_8, %last_P, %band_groups, %b_true, %b_true, %b_false, %moe_groups, %moe_gc, %moe_rlist, %moe_gu, %tmp_b, %w4_xql, %l55_dnc, %l55_dns, %moe_dn) : [index, index](index, index, index, index, index, index, i1, i1, i1, buffer, buffer, buffer, buffer, buffer, buffer, view<419430400xi8>, view<13107200xi8>, buffer)

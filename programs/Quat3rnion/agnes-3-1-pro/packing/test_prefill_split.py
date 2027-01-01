@@ -102,10 +102,22 @@ def warm_case(work, lengths):
 }}"""
 
 
+def check_last_route(graph):
+    """The 30,720-row band path must not run on the compacted final 64 rows."""
+    tail = graph.split("kernel.launch @agnes_last_restore[", 1)[1].split(
+        "kernel.launch @agnes_gather_last[", 1)[0]
+    for path, cmp, uses in (("whole", "ne", 3), ("split", "eq", 1)):
+        guard = f"%last_{path}_route"
+        assert f"{guard} = index.cmp {cmp}, %last_T, %band_tokens" in graph
+        assert tail.count("scf.if " + guard + " {") == uses
+        assert f"scf.if %{path}_route " not in tail
+
+
 def main():
     program = Path(__file__).resolve().parents[1] / "program"
     source = (program / "engram.loom").read_text(encoding="utf-8")
     graph = (program / "llm.loom").read_text(encoding="utf-8")
+    check_last_route(graph)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         cases = [split_case(work, n, stop) for n in (4097, 4098, 8224, 28704, 32768)

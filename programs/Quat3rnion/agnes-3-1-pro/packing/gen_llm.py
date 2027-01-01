@@ -360,6 +360,9 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  %last_T_t32 = scf.select %short, %c_2, %T_t32 : index")
         lines.append("  %last_T_t64 = scf.select %short, %c_1, %T_t64 : index")
         lines.append("  %last_P = index.mul %last_T, %c_10 : index")
+        # The compacted last layer must route its own rows, even on a 30720-row tail.
+        lines.append("  %last_whole_route = index.cmp ne, %last_T, %band_tokens : index")
+        lines.append("  %last_split_route = index.cmp eq, %last_T, %band_tokens : index")
         lines.append("  %use_gdn_chunk = scalar.andi %use_wmma, %S_le64 : i1")
         lines.append("  %gdn_nc_raw = index.add %T_t32, %S : index")
         lines.append("  %gdn_nc_cap = scf.select %use_gdn_chunk, %gdn_nc_raw, %c_1 : index")
@@ -800,9 +803,9 @@ def emit_target_body(lines, is_verify: bool):
     else:
         gather_start = len(lines)
         lines.append("  kernel.launch @agnes_gather_last[%S](%T, %S, %metadata, %blk_in, %blk_out, %short) : [index](index, index, buffer, buffer, buffer, i1)")
-        # Change only the row dimensions inside this final prefill section.
+        # Derive both row dimensions and routing from the compacted shape.
         import re
-        dims = re.compile(r"%(?:T(?:_pad|_t(?:4|16|32|64))?|P)\b")
+        dims = re.compile(r"%(?:T(?:_pad|_t(?:4|16|32|64))?|P|whole_route|split_route)\b")
         for ix in range(last_start, len(lines)):
             lines[ix] = dims.sub(lambda m: "%last_" + m[0][1:], lines[ix])
         lines.append("  scf.if %use_wmma_s {")
