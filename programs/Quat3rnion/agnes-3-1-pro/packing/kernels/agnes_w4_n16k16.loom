@@ -198,8 +198,8 @@ kernel.def target(@agnes_w4_w32) export("agnes_wht128_quant_g256") @agnes_wht128
 } launch(%K_a: index, %T_a: index, %T_pad_a: index, %is_a8: i1, %tiled: i1, %x_b: buffer, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer) {
   %x, %xqh, %xql, %xsc = buffer.assume.noalias %x_b, %xqh_b, %xql_b, %xsc_b : buffer, buffer, buffer, buffer
   %K = index.assume %K_a [range(%K_a, 256, 32768), multiple_of(%K_a, 256)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 40960)] : index
-  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 1, 40960)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 327680)] : index
+  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 1, 327680)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -368,8 +368,8 @@ kernel.def target(@agnes_w4_w32) export("agnes_wht128_quant_g128") @agnes_wht128
 } launch(%K_a: index, %T_a: index, %T_pad_a: index, %is_a8: i1, %tiled: i1, %x_b: buffer, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer) {
   %x, %xqh, %xql, %xsc = buffer.assume.noalias %x_b, %xqh_b, %xql_b, %xsc_b : buffer, buffer, buffer, buffer
   %K = index.assume %K_a [range(%K_a, 128, 32768), multiple_of(%K_a, 128)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 40960)] : index
-  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 1, 40960)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 327680)] : index
+  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 1, 327680)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c2 = index.constant 2 : index
@@ -519,7 +519,7 @@ kernel.def target(@agnes_w4_w32) export("agnes_swiglu_wht128_quant_g128") @agnes
   kernel.launch.config workgroups(%c5, %P, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%P_a: index, %gu_b: buffer, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer) {
   %gu, %xqh, %xql, %xsc = buffer.assume.noalias %gu_b, %xqh_b, %xql_b, %xsc_b : buffer, buffer, buffer, buffer
-  %P = index.assume %P_a [range(%P_a, 1, 40960)] : index
+  %P = index.assume %P_a [range(%P_a, 1, 327680)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -890,7 +890,7 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_gemm_t4") @agnes_w4_gemm_t4(%M
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
   %nkg = index.assume %nkg_a [range(%nkg_a, 1, 256)] : index
   %ksteps = index.assume %ksteps_a [range(%ksteps_a, 8, 16), multiple_of(%ksteps_a, 8)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -1281,8 +1281,8 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_wmma") @agnes_w4_wmma(%M_t128:
   %M = index.assume %M_a [range(%M_a, 128, 262144), multiple_of(%M_a, 128)] : index
   %nkg = index.constant 10 : index
   %ksteps = index.constant 16 : index
-  %T = index.assume %T_a [range(%T_a, 1, 40960)] : index
-  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 16, 40960), multiple_of(%T_pad_a, 16)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 327680)] : index
+  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 16, 327680), multiple_of(%T_pad_a, 16)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -1528,8 +1528,8 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_wmma_q8") @agnes_w4_wmma_q8(%M
   %M = index.assume %M_a [range(%M_a, 128, 262144), multiple_of(%M_a, 128)] : index
   %nkg = index.constant 10 : index
   %ksteps = index.constant 16 : index
-  %T = index.assume %T_a [range(%T_a, 1, 40960)] : index
-  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 16, 40960), multiple_of(%T_pad_a, 16)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 327680)] : index
+  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 16, 327680), multiple_of(%T_pad_a, 16)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -2091,12 +2091,12 @@ kernel.def target(@agnes_w4_w32) export("agnes_moe_w4_wmma16") @agnes_moe_w4_wmm
   kernel.launch.config workgroups(%M_t128, %ng_cap, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%P_a: index, %M_a: index, %nkg_a: index, %ksteps_a: index, %x_rows_a: index, %ng_cap_a: index, %x_per_pair: i1, %is_a8: i1, %groups_b: buffer, %gc_b: buffer, %rlist_b: buffer, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer, %wq_b: buffer, %wsc_b: buffer, %out_b: buffer) {
   %groups, %gc, %rlist, %xqh, %xql, %xsc, %wq, %wsc, %out = buffer.assume.noalias %groups_b, %gc_b, %rlist_b, %xqh_b, %xql_b, %xsc_b, %wq_b, %wsc_b, %out_b : buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer
-  %P = index.assume %P_a [range(%P_a, 10, 40960)] : index
+  %P = index.assume %P_a [range(%P_a, 10, 327680)] : index
   %M = index.assume %M_a [range(%M_a, 128, 4096), multiple_of(%M_a, 128)] : index
   %nkg = index.assume %nkg_a [range(%nkg_a, 1, 32)] : index
   %ksteps = index.assume %ksteps_a [range(%ksteps_a, 8, 16), multiple_of(%ksteps_a, 8)] : index
-  %xr = index.assume %x_rows_a [range(%x_rows_a, 1, 40960)] : index
-  %ng_cap = index.assume %ng_cap_a [range(%ng_cap_a, 1, 4096)] : index
+  %xr = index.assume %x_rows_a [range(%x_rows_a, 1, 327680)] : index
+  %ng_cap = index.assume %ng_cap_a [range(%ng_cap_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -2129,7 +2129,7 @@ kernel.def target(@agnes_w4_w32) export("agnes_moe_w4_wmma16") @agnes_moe_w4_wmm
     %eid_r = index.cast %eid_cl : i32 to index
     %eid = index.assume %eid_r [range(%eid_r, 0, 511)] : index
     %st_r = index.cast %st_i : i32 to index
-    %st = index.assume %st_r [range(%st_r, 0, 40960)] : index
+    %st = index.assume %st_r [range(%st_r, 0, 327680)] : index
     %cnt = index.cast %cnt_i : i32 to index
 
     %tid = kernel.workitem.id<x> : index
@@ -2336,8 +2336,8 @@ kernel.def target(@agnes_w4_w32) export("agnes_gdn_z_activated") @agnes_gdn_z_ac
   %M = index.assume %M_a [range(%M_a, 128, 262144), multiple_of(%M_a, 128)] : index
   %nkg = index.constant 10 : index
   %ksteps = index.constant 16 : index
-  %T = index.assume %T_a [range(%T_a, 1, 40960)] : index
-  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 16, 40960), multiple_of(%T_pad_a, 16)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 327680)] : index
+  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 16, 327680), multiple_of(%T_pad_a, 16)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -3625,8 +3625,8 @@ kernel.def target(@agnes_w4_w32) export("agnes_gdn_qkv_local") @agnes_gdn_qkv_lo
   %M = index.assume %M_a [range(%M_a, 128, 262144), multiple_of(%M_a, 128)] : index
   %nkg = index.constant 10 : index
   %ksteps = index.constant 16 : index
-  %T = index.assume %T_a [range(%T_a, 1, 40960)] : index
-  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 16, 40960), multiple_of(%T_pad_a, 16)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 327680)] : index
+  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 16, 327680), multiple_of(%T_pad_a, 16)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -5373,8 +5373,8 @@ kernel.def target(@agnes_w4_w32) export("agnes_moe_inputs") @agnes_moe_inputs(%k
 } launch(%K_a: index, %T_a: index, %T_pad_a: index, %is_a8: i1, %tiled: i1, %x_b: buffer, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer, %rout: buffer, %ah: buffer, %asc: buffer, %sw: buffer, %gate: buffer) {
   %x, %xqh, %xql, %xsc = buffer.assume.noalias %x_b, %xqh_b, %xql_b, %xsc_b : buffer, buffer, buffer, buffer
   %K = index.assume %K_a [range(%K_a, 256, 32768), multiple_of(%K_a, 256)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 40960)] : index
-  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 1, 40960)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 327680)] : index
+  %T_pad = index.assume %T_pad_a [range(%T_pad_a, 1, 327680)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index

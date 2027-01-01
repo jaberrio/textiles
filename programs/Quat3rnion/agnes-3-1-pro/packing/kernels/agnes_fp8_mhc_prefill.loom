@@ -39,7 +39,7 @@ kernel.def target(@agnes_fp8_pf_w32) export("agnes_fp8_blk64_wmma_fast") @agnes_
   %x, %codes, %scales, %out = buffer.assume.noalias %x_b, %codes_b, %scales_b, %out_b : buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 128, 262144), multiple_of(%M_a, 128)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -210,7 +210,7 @@ kernel.def target(@agnes_fp8_pf_w32) export("agnes_hc_norm_4x2560_f16") @agnes_h
   kernel.launch.config workgroups(%T, %c4, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %h_b: buffer, %w_b: buffer, %out_b: buffer) {
   %h, %w, %out = buffer.assume.noalias %h_b, %w_b, %out_b : buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c128 = index.constant 128 : index
@@ -357,7 +357,7 @@ kernel.def target(@agnes_fp8_pf_w32) export("agnes_hc_down_inj_wmma") @agnes_hc_
   %m320 = index.constant 320 : index
   %c5x = index.constant 5 : index
   %q = scalar.constant 0.25 : f32
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
@@ -556,7 +556,7 @@ kernel.def target(@agnes_fp8_pf_w32) export("agnes_hc_up_combine_wmma") @agnes_h
   kernel.launch.config workgroups(%c80, %T_t64, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %dn_b: buffer, %up_c_b: buffer, %up_s_b: buffer, %hn_f16_b: buffer, %out_b: buffer) {
   %dn, %up_c, %up_s, %hn, %out = buffer.assume.noalias %dn_b, %up_c_b, %up_s_b, %hn_f16_b, %out_b : buffer, buffer, buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -884,7 +884,7 @@ kernel.def target(@agnes_fp8_pf_w32) export("agnes_tile_x") @agnes_tile_x(%kb: i
   kernel.launch.config workgroups(%kb, %nb, %one) workgroup_size(%th, %one, %one) : index
 } launch(%n_a: index, %k_a: index, %x_b: buffer, %scales_b: buffer, %out_b: buffer) {
   %x, %scales, %out = buffer.assume.noalias %x_b, %scales_b, %out_b : buffer, buffer, buffer
-  %n = index.assume %n_a [range(%n_a, 1, 10240)] : index
+  %n = index.assume %n_a [range(%n_a, 1, 32768)] : index
   %k = index.assume %k_a [range(%k_a, 64, 10240), multiple_of(%k_a, 64)] : index
   %off = index.constant 0 : offset
   %c0 = index.constant 0 : index
@@ -930,7 +930,7 @@ kernel.def target(@agnes_fp8_pf_w32) export("agnes_block_gemm") @agnes_block_gem
   %x, %codes, %scales, %out = buffer.assume.noalias %x_b, %codes_b, %scales_b, %out_b : buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 128, 262144), multiple_of(%M_a, 128)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
@@ -1155,7 +1155,7 @@ kernel.def target(@agnes_fp8_pf_w32) export("agnes_up_x") @agnes_up_x(%kb: index
   kernel.launch.config workgroups(%kb, %nb, %one) workgroup_size(%th, %one, %one) : index
 } launch(%n_a: index, %k_a: index, %x_b: buffer, %scales_b: buffer, %out_b: buffer) {
   %x, %scales, %out = buffer.assume.noalias %x_b, %scales_b, %out_b : buffer, buffer, buffer
-  %n = index.assume %n_a [range(%n_a, 1, 10240)] : index
+  %n = index.assume %n_a [range(%n_a, 1, 32768)] : index
   %k = index.assume %k_a [range(%k_a, 64, 10240), multiple_of(%k_a, 64)] : index
   %off = index.constant 0 : offset
   %c0 = index.constant 0 : index
@@ -1200,7 +1200,7 @@ kernel.def target(@agnes_fp8_pf_w32) export("agnes_hc_up_local") @agnes_hc_up_lo
   %th = index.constant 32 : index
   kernel.launch.config workgroups(%ct, %nt, %one) workgroup_size(%th, %one, %one) : index
 } launch(%T_a: index, %dn: buffer, %w: buffer, %hn: buffer, %out: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %off = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index

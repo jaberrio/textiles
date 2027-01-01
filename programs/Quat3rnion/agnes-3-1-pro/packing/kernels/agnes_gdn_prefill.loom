@@ -20,8 +20,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv1d_norm_prefill") @ag
   %c1 = index.constant 1 : index
   kernel.launch.config workgroups(%c80, %T_t32, %S) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %gdn_idx_a: index, %meta: buffer, %origins: buffer, %arena: buffer, %x_b: buffer, %w_b: buffer, %qn_b: buffer, %kn_b: buffer, %vn_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
   %gdn_idx = index.assume %gdn_idx_a [range(%gdn_idx_a, 0, 41)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
@@ -51,8 +51,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv1d_norm_prefill") @ag
     %pos32 = view.load %plan[%sid, 1] : view<[%S]x9xi32> -> i32
     %row32 = view.load %plan[%sid, 3] : view<[%S]x9xi32> -> i32
     %beg32 = view.load %plan[%sid, 4] : view<[%S]x9xi32> -> i32
-    %len_b = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
-    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+    %len_b = scalar.assume %len32 [range(%len32, 1, 32768)] : i32
+    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
     %row_b = scalar.assume %row32 [range(%row32, 0, 3)] : i32
     %L = index.cast %len_b : i32 to index
     %beg = index.cast %beg_b : i32 to index
@@ -198,9 +198,9 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_wy_prep32") @agnes_gdn_wy
   kernel.launch.config workgroups(%c48, %T_t32, %S) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %nc_cap_a: index, %meta: buffer, %qn_b: buffer, %kn_b: buffer, %a_b: buffer, %b_b: buffer, %alog_b: buffer, %dtb_b: buffer, %a_out_b: buffer, %l_out_b: buffer, %g_out_b: buffer, %qp_b: buffer, %kp_b: buffer, %kt_b: buffer) {
   %qn_buf, %kn_buf, %a_out, %l_out, %g_out = buffer.assume.noalias %qn_b, %kn_b, %a_out_b, %l_out_b, %g_out_b : buffer, buffer, buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
-  %nc_cap = index.assume %nc_cap_a [range(%nc_cap_a, 1, 8192)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
+  %nc_cap = index.assume %nc_cap_a [range(%nc_cap_a, 1, 65536)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
   %c0 = index.constant 0 : index
@@ -232,8 +232,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_wy_prep32") @agnes_gdn_wy
   scf.if %live {
     %len32 = view.load %plan[%sid, 0] : view<[%S]x9xi32> -> i32
     %beg32 = view.load %plan[%sid, 4] : view<[%S]x9xi32> -> i32
-    %len_b = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
-    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+    %len_b = scalar.assume %len32 [range(%len32, 1, 32768)] : i32
+    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
     %L = index.cast %len_b : i32 to index
     %beg = index.cast %beg_b : i32 to index
 
@@ -573,9 +573,9 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
   kernel.launch.config workgroups(%c192, %S, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %nc_cap_a: index, %gdn_idx_a: index, %meta: buffer, %origins: buffer, %arena: buffer, %qn_b: buffer, %kn_b: buffer, %vn_b: buffer, %a_in_b: buffer, %l_in_b: buffer, %g_in_b: buffer, %raw_out_b: buffer, %trans_b: buffer) {
   %qn_buf, %kn_buf, %vn_buf, %a_in, %l_in, %g_in, %out_buf = buffer.assume.noalias %qn_b, %kn_b, %vn_b, %a_in_b, %l_in_b, %g_in_b, %raw_out_b : buffer, buffer, buffer, buffer, buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
-  %nc_cap = index.assume %nc_cap_a [range(%nc_cap_a, 1, 8192)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
+  %nc_cap = index.assume %nc_cap_a [range(%nc_cap_a, 1, 65536)] : index
   %gdn_idx = index.assume %gdn_idx_a [range(%gdn_idx_a, 0, 41)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
@@ -609,8 +609,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_recur32_wmma") @agnes_gdn
     %pos32 = view.load %plan[%sid, 1] : view<[%S]x9xi32> -> i32
     %row32 = view.load %plan[%sid, 3] : view<[%S]x9xi32> -> i32
     %beg32 = view.load %plan[%sid, 4] : view<[%S]x9xi32> -> i32
-    %len_b = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
-    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+    %len_b = scalar.assume %len32 [range(%len32, 1, 32768)] : i32
+    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
     %row_b = scalar.assume %row32 [range(%row32, 0, 3)] : i32
     %L = index.cast %len_b : i32 to index
     %beg = index.cast %beg_b : i32 to index
@@ -930,8 +930,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv_boundary") @agnes_gd
   %c1 = index.constant 1 : index
   kernel.launch.config workgroups(%c80, %T_t32, %S) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %gdn_idx_a: index, %meta: buffer, %origins: buffer, %arena: buffer, %x_b: buffer, %w_b: buffer, %qn_b: buffer, %kn_b: buffer, %vn_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 64, 4096), multiple_of(%T_a, 64)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 64, 32768), multiple_of(%T_a, 64)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
   %gdn_idx = index.assume %gdn_idx_a [range(%gdn_idx_a, 0, 41)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
@@ -961,8 +961,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv_boundary") @agnes_gd
     %pos32 = view.load %plan[%sid, 1] : view<[%S]x9xi32> -> i32
     %row32 = view.load %plan[%sid, 3] : view<[%S]x9xi32> -> i32
     %beg32 = view.load %plan[%sid, 4] : view<[%S]x9xi32> -> i32
-    %len_b = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
-    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+    %len_b = scalar.assume %len32 [range(%len32, 1, 32768)] : i32
+    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
     %row_b = scalar.assume %row32 [range(%row32, 0, 3)] : i32
     %L = index.cast %len_b : i32 to index
     %beg = index.cast %beg_b : i32 to index

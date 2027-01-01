@@ -21,8 +21,8 @@ kernel.def target(@agnes_w32) export("agnes_build_desc") @agnes_build_desc(%T: i
   %th = index.constant 64 : index
   kernel.launch.config workgroups(%T, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %meta: buffer, %tokens: buffer, %desc: buffer, %mrope: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
   %c0 = index.constant 0 : index
@@ -38,7 +38,7 @@ kernel.def target(@agnes_w32) export("agnes_build_desc") @agnes_build_desc(%T: i
     %mv = buffer.view %mrope[%o0] : buffer -> view<[%T]x4xi32>
     %cnt32 = view.load %hdr[0] : view<4xi32> -> i32
     %mixed32 = view.load %hdr[2] : view<4xi32> -> i32
-    %cnt_b = scalar.assume %cnt32 [range(%cnt32, 0, 4096)] : i32
+    %cnt_b = scalar.assume %cnt32 [range(%cnt32, 0, 32768)] : i32
     %cnt = index.cast %cnt_b : i32 to index
     %c36_off = index.constant 36 : offset
     %src_rel = index.scale %cnt, %c36_off : index, offset -> offset
@@ -100,7 +100,7 @@ kernel.def target(@agnes_w32) export("agnes_embed_hc4") @agnes_embed_hc4(%T: ind
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c10, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %meta: buffer, %tokens: buffer, %desc: buffer, %mrope: buffer, %emb_w: buffer, %x4_out: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -169,7 +169,7 @@ kernel.def target(@agnes_w32) export("agnes_bf16_to_f32") @agnes_bf16_to_f32(%T:
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c10, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %src_b: buffer, %dst_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c256 = index.constant 256 : index
   %wg = kernel.workgroup.id<x> : index
@@ -193,7 +193,7 @@ kernel.def target(@agnes_w32) export("agnes_ple_mapped") @agnes_ple_mapped(%T: i
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c10, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %src_b: buffer, %dst_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c256 = index.constant 256 : index
   %wg = kernel.workgroup.id<x> : index
@@ -210,7 +210,7 @@ kernel.def target(@agnes_w32) export("agnes_ple_mapped") @agnes_ple_mapped(%T: i
   %head = index.div %d, %c160 : index
   %slot = index.rem %d, %c160 : index
   %owner = view.load %map[%t, %head] : view<[%T]x16xi32> -> i32
-  %ob = scalar.assume %owner [range(%owner, 0, 65535)] : i32
+  %ob = scalar.assume %owner [range(%owner, 0, 524287)] : i32
   %addr = index.cast %ob : i32 to index
   %rows = index.mul %T, %c16 : index
   %pick = index.assume %addr [lt(%addr, %rows)] : index
@@ -229,7 +229,7 @@ kernel.def target(@agnes_w32) export("agnes_hc_norm_4x2560") @agnes_hc_norm_4x25
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%T, %c4, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %h_b: buffer, %w_b: buffer, %out_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -275,7 +275,7 @@ kernel.def target(@agnes_w32) export("agnes_hc_silu_div4") @agnes_hc_silu_div4(%
   %th = index.constant 320 : index
   kernel.launch.config workgroups(%T, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %x_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %t_raw = kernel.workgroup.id<x> : index
   %t = index.assume %t_raw [lt(%t_raw, %T)] : index
@@ -297,7 +297,7 @@ kernel.def target(@agnes_w32) export("agnes_hc_mix_combine") @agnes_hc_mix_combi
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c10, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %up_b: buffer, %hn_b: buffer, %out_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -333,7 +333,7 @@ kernel.def target(@agnes_w32) export("agnes_hc_inject") @agnes_hc_inject(%T: ind
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c10, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %inj_b: buffer, %y_b: buffer, %h_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -370,7 +370,7 @@ kernel.def target(@agnes_w32) export("agnes_ple_gate_norm") @agnes_ple_gate_norm
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%T, %c4, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %h_b: buffer, %kr_b: buffer, %v_b: buffer, %nwk_b: buffer, %nwq_b: buffer, %nwc_b: buffer, %gv_b: buffer, %gvn_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -472,8 +472,8 @@ kernel.def target(@agnes_w32) export("agnes_ple_dilated_conv_add") @agnes_ple_di
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c40, %S, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %meta: buffer, %origins: buffer, %arena: buffer, %gv_b: buffer, %gvn_b: buffer, %cw_b: buffer, %h_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
   %ple_off = index.constant 137281536 : offset
@@ -497,8 +497,8 @@ kernel.def target(@agnes_w32) export("agnes_ple_dilated_conv_add") @agnes_ple_di
     %pos32 = view.load %plan[%sid, 1] : view<[%S]x9xi32> -> i32
     %row32 = view.load %plan[%sid, 3] : view<[%S]x9xi32> -> i32
     %beg32 = view.load %plan[%sid, 4] : view<[%S]x9xi32> -> i32
-    %len_b = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
-    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+    %len_b = scalar.assume %len32 [range(%len32, 1, 32768)] : i32
+    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
     %row_b = scalar.assume %row32 [range(%row32, 0, 3)] : i32
     %L = index.cast %len_b : i32 to index
     %beg = index.cast %beg_b : i32 to index
@@ -585,8 +585,8 @@ kernel.def target(@agnes_w32) export("agnes_gdn_conv1d_silu") @agnes_gdn_conv1d_
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c40, %S, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %gdn_idx_a: index, %meta: buffer, %origins: buffer, %arena: buffer, %x_b: buffer, %w_b: buffer, %out_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
   %gdn_idx = index.assume %gdn_idx_a [range(%gdn_idx_a, 0, 41)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
@@ -610,8 +610,8 @@ kernel.def target(@agnes_w32) export("agnes_gdn_conv1d_silu") @agnes_gdn_conv1d_
     %pos32 = view.load %plan[%sid, 1] : view<[%S]x9xi32> -> i32
     %row32 = view.load %plan[%sid, 3] : view<[%S]x9xi32> -> i32
     %beg32 = view.load %plan[%sid, 4] : view<[%S]x9xi32> -> i32
-    %len_b = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
-    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+    %len_b = scalar.assume %len32 [range(%len32, 1, 32768)] : i32
+    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
     %row_b = scalar.assume %row32 [range(%row32, 0, 3)] : i32
     %L = index.cast %len_b : i32 to index
     %beg = index.cast %beg_b : i32 to index
@@ -672,8 +672,8 @@ kernel.def target(@agnes_w32) export("agnes_gdn_delta_span") @agnes_gdn_delta_sp
   %th = index.constant 128 : index
   kernel.launch.config workgroups(%c192, %S, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %gdn_idx_a: index, %meta: buffer, %origins: buffer, %arena: buffer, %qkv_b: buffer, %a_b: buffer, %b_b: buffer, %alog_b: buffer, %dtb_b: buffer, %raw_out_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
   %gdn_idx = index.assume %gdn_idx_a [range(%gdn_idx_a, 0, 41)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
@@ -704,8 +704,8 @@ kernel.def target(@agnes_w32) export("agnes_gdn_delta_span") @agnes_gdn_delta_sp
     %pos32 = view.load %plan[%sid, 1] : view<[%S]x9xi32> -> i32
     %row32 = view.load %plan[%sid, 3] : view<[%S]x9xi32> -> i32
     %beg32 = view.load %plan[%sid, 4] : view<[%S]x9xi32> -> i32
-    %len_b = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
-    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+    %len_b = scalar.assume %len32 [range(%len32, 1, 32768)] : i32
+    %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
     %row_b = scalar.assume %row32 [range(%row32, 0, 3)] : i32
     %L = index.cast %len_b : i32 to index
     %beg = index.cast %beg_b : i32 to index
@@ -879,7 +879,7 @@ kernel.def target(@agnes_w32) export("agnes_gdn_rmsnorm_gated") @agnes_gdn_rmsno
   %th = index.constant 128 : index
   kernel.launch.config workgroups(%c48, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %desc_b: buffer, %x_b: buffer, %z_b: buffer, %w_b: buffer, %out_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %h = kernel.workgroup.id<x> : index
   %t_raw = kernel.workgroup.id<y> : index
@@ -928,7 +928,7 @@ kernel.def target(@agnes_w32) export("agnes_qsa_prep_store") @agnes_qsa_prep_sto
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c31, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %qsa_idx_a: index, %pool_a: index, %ctx_a: index, %desc: buffer, %mrope: buffer, %origins: buffer, %arena: buffer, %qr_b: buffer, %kr_b: buffer, %vr_b: buffer, %iqk_b: buffer, %qw_b: buffer, %kw_b: buffer, %iqw_b: buffer, %invf_b: buffer, %qo_b: buffer, %go_b: buffer, %iqo_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %qsa_idx = index.assume %qsa_idx_a [range(%qsa_idx_a, 0, 13)] : index
   %pool = index.assume %pool_a [range(%pool_a, 128, 33554432)] : index
   %ctx = index.assume %ctx_a [range(%ctx_a, 128, 1048576)] : index
@@ -1346,7 +1346,7 @@ kernel.def target(@agnes_w32) export("agnes_qsa_indexer_select") @agnes_qsa_inde
   %th = index.constant 128 : index
   kernel.launch.config workgroups(%T, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %qsa_idx_a: index, %pool_a: index, %ctx_a: index, %desc: buffer, %origins: buffer, %arena: buffer, %iq_b: buffer, %klnw_b: buffer, %invf_b: buffer, %sel_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %qsa_idx = index.assume %qsa_idx_a [range(%qsa_idx_a, 0, 13)] : index
   %pool = index.assume %pool_a [range(%pool_a, 128, 33554432)] : index
   %ctx = index.assume %ctx_a [range(%ctx_a, 128, 1048576)] : index
@@ -1661,7 +1661,7 @@ kernel.def target(@agnes_w32) export("agnes_qsa_gqa_paged") @agnes_qsa_gqa_paged
   %th = index.constant 32 : index
   kernel.launch.config workgroups(%c6, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %qsa_idx_a: index, %pool_a: index, %ctx_a: index, %desc: buffer, %origins: buffer, %arena: buffer, %q_b: buffer, %g_b: buffer, %sel_b: buffer, %out_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %qsa_idx = index.assume %qsa_idx_a [range(%qsa_idx_a, 0, 13)] : index
   %pool = index.assume %pool_a [range(%pool_a, 128, 33554432)] : index
   %ctx = index.assume %ctx_a [range(%ctx_a, 128, 1048576)] : index
@@ -2204,7 +2204,7 @@ kernel.def target(@agnes_w32) export("agnes_moe_router_topk10") @agnes_moe_route
   %th = index.constant 512 : index
   kernel.launch.config workgroups(%T, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %logits_b: buffer, %ids_b: buffer, %ws_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -2269,7 +2269,7 @@ kernel.def target(@agnes_w32) export("agnes_moe_router_topk10_pf") @agnes_moe_ro
   %th = index.constant 32 : index
   kernel.launch.config workgroups(%T, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %logits_b: buffer, %ids_b: buffer, %ws_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -2549,7 +2549,7 @@ kernel.def target(@agnes_w32) export("agnes_swiglu_640") @agnes_swiglu_640(%N: i
   %th = index.constant 128 : index
   kernel.launch.config workgroups(%c5, %N, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%N_a: index, %gu_b: buffer, %out_b: buffer) {
-  %N = index.assume %N_a [range(%N_a, 1, 40960)] : index
+  %N = index.assume %N_a [range(%N_a, 1, 327680)] : index
   %o0 = index.constant 0 : offset
   %c128 = index.constant 128 : index
   %c640 = index.constant 640 : index
@@ -2580,7 +2580,7 @@ kernel.def target(@agnes_w32) export("agnes_moe_reduce_hc_inject") @agnes_moe_re
   kernel.launch.config workgroups(%c10, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %dn_b: buffer, %ws_b: buffer, %sh_b: buffer, %shg_b: buffer, %inj_b: buffer, %x4_b: buffer) {
   %dn, %ws, %sh, %shg, %inj, %x4 = buffer.assume.noalias %dn_b, %ws_b, %sh_b, %shg_b, %inj_b, %x4_b : buffer, buffer, buffer, buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index

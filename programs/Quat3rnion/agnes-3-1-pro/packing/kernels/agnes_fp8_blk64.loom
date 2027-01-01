@@ -48,7 +48,7 @@ kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemv") @agnes_fp8_blk6
   %x, %codes, %scales, %out = buffer.assume.noalias %x_b, %codes_b, %scales_b, %out_b : buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c4 = index.constant 4 : index
@@ -123,7 +123,7 @@ kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemv_1row") @agnes_fp8
   %x, %codes, %scales, %out = buffer.assume.noalias %x_b, %codes_b, %scales_b, %out_b : buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c4 = index.constant 4 : index
@@ -307,7 +307,7 @@ kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_wmma") @agnes_fp8_blk6
   %x, %codes, %scales, %out = buffer.assume.noalias %x_b, %codes_b, %scales_b, %out_b : buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -490,7 +490,7 @@ kernel.def target(@agnes_fp8_w32) export("agnes_bf16_gemv") @agnes_bf16_gemv(%M:
   %x, %w, %out = buffer.assume.noalias %x_b, %w_b, %out_b : buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 1, 4096)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c8 = index.constant 8 : index
@@ -560,7 +560,7 @@ kernel.def target(@agnes_fp8_w32) export("agnes_bf16_wmma") @agnes_bf16_wmma(%M_
   %x, %w, %out = buffer.assume.noalias %x_b, %w_b, %out_b : buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -703,7 +703,7 @@ kernel.def target(@agnes_fp8_w32) export("agnes_bf16_gemm_t4") @agnes_bf16_gemm_
   %x, %w, %out = buffer.assume.noalias %x_b, %w_b, %out_b : buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 1, 512)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -797,7 +797,7 @@ kernel.def target(@agnes_fp8_w32) export("agnes_bf16_gate_t4") @agnes_bf16_gate_
   %x, %w, %out = buffer.assume.noalias %x_b, %w_b, %out_b : buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 1, 512)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -1032,7 +1032,7 @@ kernel.def target(@agnes_fp8_w32) export("agnes_fp8_blk64_gemm_t4") @agnes_fp8_b
   %x, %codes, %scales, %out = buffer.assume.noalias %x_b, %codes_b, %scales_b, %out_b : buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -1414,7 +1414,7 @@ kernel.def target(@agnes_fp8_w32) export("agnes_bf16_router") @agnes_bf16_router
   %x, %codes, %out = buffer.assume.noalias %x_b, %codes_b, %out_b : buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 128, 262144), multiple_of(%M_a, 128)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index

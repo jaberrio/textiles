@@ -18,12 +18,12 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_moe_w4_wmma64") @agnes_moe_w4
   kernel.launch.config workgroups(%M_t128, %ng_cap, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%P_a: index, %M_a: index, %nkg_a: index, %ksteps_a: index, %x_rows_a: index, %ng_cap_a: index, %x_per_pair: i1, %is_a8: i1, %out_f16: i1, %groups_b: buffer, %gc_b: buffer, %rlist_b: buffer, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer, %wq_b: buffer, %wsc_b: buffer, %out_b: buffer) {
   %groups, %gc, %rlist, %xqh, %xql, %xsc, %wq, %wsc, %out = buffer.assume.noalias %groups_b, %gc_b, %rlist_b, %xqh_b, %xql_b, %xsc_b, %wq_b, %wsc_b, %out_b : buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer
-  %P = index.assume %P_a [range(%P_a, 10, 40960)] : index
+  %P = index.assume %P_a [range(%P_a, 10, 327680)] : index
   %M = index.constant 2560 : index
   %nkg = index.constant 5 : index
   %ksteps = index.constant 8 : index
-  %xr = index.assume %x_rows_a [range(%x_rows_a, 1, 40960)] : index
-  %ng_cap = index.assume %ng_cap_a [range(%ng_cap_a, 1, 4096)] : index
+  %xr = index.assume %x_rows_a [range(%x_rows_a, 1, 327680)] : index
+  %ng_cap = index.assume %ng_cap_a [range(%ng_cap_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -59,7 +59,7 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_moe_w4_wmma64") @agnes_moe_w4
     %eid_r = index.cast %eid_cl : i32 to index
     %eid = index.assume %eid_r [range(%eid_r, 0, 511)] : index
     %st_r = index.cast %st_i : i32 to index
-    %st = index.assume %st_r [range(%st_r, 0, 40960)] : index
+    %st = index.assume %st_r [range(%st_r, 0, 327680)] : index
     %cnt = index.cast %cnt_i : i32 to index
     %has_m1 = index.cmp ugt, %cnt, %c16 : index
     %has_m2 = index.cmp ugt, %cnt, %c32 : index
@@ -469,7 +469,7 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_moe_reduce_hc_inject_f32") @a
   kernel.launch.config workgroups(%c5, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %dn_b: buffer, %ws_b: buffer, %sh_b: buffer, %shg_b: buffer, %inj_b: buffer, %x4_b: buffer) {
   %dn, %ws, %sh, %shg, %inj, %x4 = buffer.assume.noalias %dn_b, %ws_b, %sh_b, %shg_b, %inj_b, %x4_b : buffer, buffer, buffer, buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -558,7 +558,7 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_hc_inject_norm_f16") @agnes_h
   kernel.launch.config workgroups(%c4, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %inj_b: buffer, %y_b: buffer, %nw_b: buffer, %h_b: buffer, %hn_out_b: buffer) {
   %inj, %y_buf, %nw, %h, %hn_out = buffer.assume.noalias %inj_b, %y_b, %nw_b, %h_b, %hn_out_b : buffer, buffer, buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c128 = index.constant 128 : index
@@ -695,7 +695,7 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_moe_reduce_inject_norm_f32_la
   kernel.launch.config workgroups(%c4, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %dn_b: buffer, %ws_b: buffer, %sh_b: buffer, %shg_b: buffer, %inj_b: buffer, %nw_b: buffer, %x4_b: buffer, %hn_out_b: buffer, %ai_b: buffer, %ao_b: buffer) {
   %dn, %ws, %sh, %shg, %inj, %nw, %x4, %hn_out, %ai, %ao = buffer.assume.noalias %dn_b, %ws_b, %sh_b, %shg_b, %inj_b, %nw_b, %x4_b, %hn_out_b, %ai_b, %ao_b : buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -966,12 +966,12 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_fused_gu64") @agnes_fused_gu6
   kernel.launch.config workgroups(%groups_of_128, %ng_cap, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%P_a: index, %M_a: index, %nkg_a: index, %ksteps_a: index, %x_rows_a: index, %ng_cap_a: index, %groups_b: buffer, %gc_b: buffer, %rlist_b: buffer, %xqh_b: buffer, %xsc_b: buffer, %wq_b: buffer, %wsc_b: buffer, %qh_b: buffer, %ql_b: buffer, %sc_b: buffer) {
   %groups, %gc, %rlist, %xqh, %xsc, %wq, %wsc, %qh, %ql, %sc = buffer.assume.noalias %groups_b, %gc_b, %rlist_b, %xqh_b, %xsc_b, %wq_b, %wsc_b, %qh_b, %ql_b, %sc_b : buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer
-  %P = index.assume %P_a [range(%P_a, 10, 40960)] : index
+  %P = index.assume %P_a [range(%P_a, 10, 327680)] : index
   %M = index.constant 1280 : index
   %nkg = index.constant 10 : index
   %ksteps = index.constant 16 : index
-  %xr = index.assume %x_rows_a [range(%x_rows_a, 1, 40960)] : index
-  %ng_cap = index.assume %ng_cap_a [range(%ng_cap_a, 1, 4096)] : index
+  %xr = index.assume %x_rows_a [range(%x_rows_a, 1, 327680)] : index
+  %ng_cap = index.assume %ng_cap_a [range(%ng_cap_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -1009,7 +1009,7 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_fused_gu64") @agnes_fused_gu6
     %eid_r = index.cast %eid_cl : i32 to index
     %eid = index.assume %eid_r [range(%eid_r, 0, 511)] : index
     %st_r = index.cast %st_i : i32 to index
-    %st = index.assume %st_r [range(%st_r, 0, 40960)] : index
+    %st = index.assume %st_r [range(%st_r, 0, 327680)] : index
     %cnt = index.cast %cnt_i : i32 to index
     %has_m1 = index.cmp ugt, %cnt, %c16 : index
     %has_m2 = index.cmp ugt, %cnt, %c32 : index
@@ -1046,7 +1046,7 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_fused_gu64") @agnes_fused_gu6
     %rps = index.add %st, %rms : index
     %rbounds = index.assume %rps [lt(%rps, %P)] : index
     %rpids = view.load %vrlist[%rbounds] : view<[%P]xi32> -> i32
-    %pidoks = scalar.assume %rpids [range(%rpids, 0, 163839)] : i32
+    %pidoks = scalar.assume %rpids [range(%rpids, 0, 327679)] : i32
     %rus = index.cast %pidoks : i32 to index
     %ris = index.div %rus, %c10 : index
     %rtoks = index.assume %ris [lt(%ris, %xr)] : index
@@ -1056,7 +1056,7 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_fused_gu64") @agnes_fused_gu6
     %rpv = index.add %st, %rmv : index
     %rboundv = index.assume %rpv [lt(%rpv, %P)] : index
     %rpidv = view.load %vrlist[%rboundv] : view<[%P]xi32> -> i32
-    %pidokv = scalar.assume %rpidv [range(%rpidv, 0, 163839)] : i32
+    %pidokv = scalar.assume %rpidv [range(%rpidv, 0, 327679)] : i32
     %ruv = index.cast %pidokv : i32 to index
     %riv = index.div %ruv, %c10 : index
     %rtokv = index.assume %riv [lt(%riv, %xr)] : index
@@ -1597,7 +1597,7 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_hc_inject_norm_f16_late") @ag
   kernel.launch.config workgroups(%c4, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %inj_b: buffer, %y_b: buffer, %nw_b: buffer, %h_b: buffer, %hn_out_b: buffer) {
   %inj, %y_buf, %nw, %h, %hn_out = buffer.assume.noalias %inj_b, %y_b, %nw_b, %h_b, %hn_out_b : buffer, buffer, buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c128 = index.constant 128 : index

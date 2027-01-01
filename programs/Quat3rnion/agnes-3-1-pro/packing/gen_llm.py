@@ -286,7 +286,7 @@ def emit_target_body(lines, is_verify: bool):
     consts = sorted({
         0, 1, 3, 4, 5, 8, 10, 12, 15, 16, 20, 31, 32, 40, 48, 63, 64, 80, 96, 128, 160, 192,
         255, 256, 320, 384, 512, 640, 768, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 6144, 10240, 12288, 3880, 62080, 248320,
-        *range(42),
+        *range(42), *range(4096, 32768, 1024),
     })
     for c in consts:
         lines.append(f"  %c_{c} = index.constant {c} : index")
@@ -323,6 +323,10 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  %S_t4 = index.div %S_p3, %c_4 : index")
         lines.append("  %S_p63 = index.add %S, %c_63 : index")
         lines.append("  %S_t64 = index.div %S_p63, %c_64 : index")
+        lines.append("  %head_n = index.min %S, %c_4096 : index")
+        lines.append("  %head_groups = index.min %S_t64, %c_64 : index")
+        for start in range(4096, 32768, 4096):
+            lines.append(f"  %more_heads_{start} = index.cmp ugt, %S, %c_{start} : index")
     lines.append("  %P_p15 = index.add %P, %c_15 : index")
     lines.append("  %P_d16 = index.div %P_p15, %c_16 : index")
     lines.append("  %ng_cap = index.add %c_512, %P_d16 : index")
@@ -351,7 +355,7 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  %max_cblk64 = index.div %ctx_p255, %c_256 : index")
         lines.append("  %max_cblk = index.mul %max_cblk64, %c_64 : index")
         lines.append("  %idx_alloc_n = scf.select %use_wmma, %max_cblk, %c_64 : index")
-        for ch in (1024, 2048, 3072):
+        for ch in range(1024, 32768, 1024):
             lines.append(f"  %has_tc_{ch} = index.cmp ugt, %T, %c_{ch} : index")
     lines.append("")
 
@@ -419,8 +423,8 @@ def emit_target_body(lines, is_verify: bool):
             ("gdn_q_tiles", "%gdn_nc_cap", 131072),
             ("gdn_k_tiles", "%gdn_nc_cap", 131072),
             ("gdn_kt", "%gdn_nc_cap", 131072),
-            ("logits", "%S", 993280),
-            ("partials", "%S", 7760),
+            ("logits", "%head_n", 993280),
+            ("partials", "%head_n", 7760),
         ])
     for name, count_var, stride in allocs:
         lines.append(f"  %sz_{name}_s = index.constant {stride} : offset")
@@ -575,7 +579,7 @@ def emit_target_body(lines, is_verify: bool):
                 lines.append(f"    kernel.launch @agnes_qsa_idx_build_bk[%idx_ncblk](%c_{qsa_idx}, %pool, %ctx, %max_cblk, %idx_meta, %origins, %arena, %{lp}_ikn, %yarn_invf, %idx_bk) : [buffer](index, index, index, index, buffer, buffer, buffer, view<512xi8>, view<128xi8>, buffer)")
                 lines.append("    kernel.launch @agnes_qsa_idx_score_wmma_s4[%idx_nbk64](%T, %max_cblk, %c_0, %idx_meta, %qsa_iq, %idx_bk, %idx_sc) : [buffer](index, index, index, buffer, buffer, buffer, buffer)")
                 lines.append("    kernel.launch @agnes_qsa_idx_radix_top512_s4[%idx_nbk64](%T, %max_cblk, %c_0, %idx_meta, %desc, %idx_sc, %qsa_sel) : [buffer](index, index, index, buffer, buffer, buffer, buffer)")
-                for ch in (1024, 2048, 3072):
+                for ch in range(1024, 32768, 1024):
                     lines.append(f"    scf.if %has_tc_{ch} {{")
                     lines.append(f"      kernel.launch @agnes_qsa_idx_score_wmma_s4[%idx_nbk64](%T, %max_cblk, %c_{ch}, %idx_meta, %qsa_iq, %idx_bk, %idx_sc) : [buffer](index, index, index, buffer, buffer, buffer, buffer)")
                     lines.append(f"      kernel.launch @agnes_qsa_idx_radix_top512_s4[%idx_nbk64](%T, %max_cblk, %c_{ch}, %idx_meta, %desc, %idx_sc, %qsa_sel) : [buffer](index, index, index, buffer, buffer, buffer, buffer)")
@@ -765,6 +769,7 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  kernel.launch @agnes_gdn_conv_commit_all[%S](%S, %R_cap, %metadata, %results, %origins, %arena, %span_spec_base, %spec_gdn_raw) : [index](index, index, buffer, buffer, buffer, buffer, buffer, buffer)")
         lines.append("  kernel.launch @agnes_gdn_delta_commit_all[%S](%S, %R_cap, %metadata, %results, %origins, %arena, %span_spec_base, %spec_gdn_qkv, %spec_gdn_ab, %spec_gdn_params) : [index](index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)")
     else:
+        gather_start = len(lines)
         lines.append("  kernel.launch @agnes_gather_last[%S](%T, %S, %metadata, %blk_in, %blk_out, %short) : [index](index, index, buffer, buffer, buffer, i1)")
         # Change only the row dimensions inside this final prefill section.
         import re
@@ -785,6 +790,22 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  scf.if %emit_logits {")
         lines.append("    kernel.launch @agnes_logits_export[%S](%S, %logit_slots, %metadata, %logits, %outputs) : [index](index, index, buffer, buffer, buffer)")
         lines.append("  }")
+        # Only the first page can export logits. logit_slots <= rows <= 4.
+        # A live span carries all nine words including absolute position and seed.
+        # The LM projection uses WMMA on every S>4096, including the last page.
+        head_lines = lines[gather_start:]
+        for i in range(gather_start, len(lines)):
+            lines[i] = re.sub(r"%S\b", "%head_n", lines[i].replace("%S_t64", "%head_groups"))
+        for start in range(4096, 32768, 4096):
+            lines.append(f"  scf.if %more_heads_{start} {{")
+            lines.append(f"    kernel.launch @agnes_head_bind[](%S, %c_{start}, %metadata, %tmp_a) : [](index, index, buffer, buffer)")
+            for name in ("gather_last", "fp8_blk64_wmma", "chunk_max_248320", "sample_spans"):
+                launch = next(l for l in head_lines if "kernel.launch @agnes_" + name + "[" in l)
+                launch = launch.replace("%S_t64", "%c_64").replace("%metadata", "%tmp_a").replace("%outputs", "%tmp_b")
+                lines.append("    " + re.sub(r"%S\b", "%c_4096", launch).lstrip())
+            lines.append(f"    kernel.launch @agnes_head_store[](%S, %c_{start}, %metadata, %tmp_b, %outputs) : [](index, index, buffer, buffer, buffer)")
+            lines.append("  }")
+
 
 
 def emit_draft_warm(lines, dflash_fmt: str = "bf16"):
@@ -1091,6 +1112,27 @@ def emit_draft_propose(lines, dflash_fmt: str = "bf16"):
     lines.append("")
 
 
+def prefill_body(file: str, template: str, bounds: dict[str, tuple[int, int]]) -> str:
+    """Specialize a kernel-kit body for the larger Agnes prefill shapes.
+
+    Keep the synchronized motif files intact. All arrays here use dynamic
+    views, and the shared scratch is sized by expert count or hidden width.
+    Match each assumption by operand and old bound so a kit change cannot
+    silently invalidate an address calculation.
+    """
+    text = (OUT_PATH.parents[1] / "motif" / file).read_text(encoding="utf-8")
+    start = text.index(f"template.def<@{template}>")
+    start = text.index("\n", start) + 1
+    body = text[start:text.index("\n  template.return", start)]
+    for operand, (limit, maximum) in bounds.items():
+        lower = 1 if operand.endswith("_arg") else 0
+        old = f"range(%{operand}, {lower}, {limit})"
+        if body.count(old) != 1:
+            raise ValueError(f"{template} expected one {old}")
+        body = body.replace(old, f"range(%{operand}, {lower}, {maximum})")
+    return f"  // {template} with Agnes prefill bounds.\n{body}"
+
+
 def generate(dflash_fmt: str = "bf16") -> str:
     lines: list[str] = []
     lines.append("// Auto-generated by packing/gen_llm.py — DO NOT HAND-EDIT.")
@@ -1099,10 +1141,7 @@ def generate(dflash_fmt: str = "bf16") -> str:
     lines.append("amdgpu.target<gfx11-generic> @agnes_llm_w32 {subgroup_size = 32}")
     lines.append("")
     lines.append("// Vendored kernel kit template declarations")
-    lines.append("template.decl @runtime.recurrent_fork(%spans: index, %max_rows: index, %vec4_count: index, %skip_lo: index, %skip_hi: index, %meta: buffer, %origins: buffer, %arena: buffer)")
-    lines.append("template.decl @moe.route_sort_tiled(%n_experts: index, %tile_m: index, %pairs: index, %ng_cap: index, %ids: buffer, %groups: buffer, %group_count: buffer, %route_list: buffer)")
     lines.append("template.decl @runtime.ngram6_search_ring(%hist_len: i32, %query_tok: i32, %do_search: i1, %hist_off: offset, %carry: buffer) -> (i32)")
-    lines.append("template.decl @runtime.compact_active_rows(%T: index, %hidden: index, %max_active: index, %hidden_buf: buffer, %row_map: buffer, %n_active: buffer, %out: buffer)")
     lines.append("")
 
     kdir = Path(__file__).resolve().parent / "kernels"
@@ -1116,23 +1155,30 @@ def generate(dflash_fmt: str = "bf16") -> str:
     lines.append("  %c256 = index.constant 256 : index")
     lines.append("  %c1 = index.constant 1 : index")
     lines.append("  kernel.launch.config workgroups(%c256, %spans, %c1) workgroup_size(%c256, %c1, %c1) : index")
-    lines.append("} launch(%spans: index, %meta: buffer, %origins: buffer, %arena: buffer) {")
-    lines.append("  %max_rows = index.constant 4 : index")
-    lines.append("  %vec4_cnt = index.constant 8603152 : index")
+    lines.append("} launch(%spans_arg: index, %meta: buffer, %origins: buffer, %arena: buffer) {")
+    lines.append("  %max_rows_arg = index.constant 4 : index")
+    lines.append("  %vec4_count_arg = index.constant 8603152 : index")
     lines.append("  %skip_lo = index.constant 8603136 : index")
     lines.append("  %skip_hi = index.constant 8603152 : index")
-    lines.append("  template.apply<@runtime.recurrent_fork>(%spans, %max_rows, %vec4_cnt, %skip_lo, %skip_hi, %meta, %origins, %arena) : (index, index, index, index, index, buffer, buffer, buffer)")
+    lines.append(prefill_body("recurrent_fork.loom", "runtime.recurrent_fork",
+                              {"spans_arg": (8192, 32768)}))
     lines.append("  kernel.return")
     lines.append("}")
     lines.append("")
+    # Ten pairs per token. At most 512 partial groups plus 327680 / 16
+    # complete groups. The wider tile uses the same conservative bound.
+    route_sort = prefill_body("moe_route_sort.loom", "moe.route_sort_tiled", {
+        "pairs_arg": (131072, 327680), "ng_cap_arg": (16384, 20992),
+        "c": (131072, 327680), "gi": (16383, 20991), "slot32": (131071, 327679),
+    })
     lines.append('kernel.def target(@agnes_llm_w32) export("agnes_route_sort_16") @agnes_route_sort_16() {')
     lines.append("  %c1 = index.constant 1 : index")
     lines.append("  %c512 = index.constant 512 : index")
     lines.append("  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index")
-    lines.append("} launch(%pairs: index, %ng_cap: index, %ids: buffer, %groups: buffer, %gc: buffer, %rlist: buffer) {")
-    lines.append("  %ne = index.constant 512 : index")
-    lines.append("  %tm = index.constant 16 : index")
-    lines.append("  template.apply<@moe.route_sort_tiled>(%ne, %tm, %pairs, %ng_cap, %ids, %groups, %gc, %rlist) : (index, index, index, index, buffer, buffer, buffer, buffer)")
+    lines.append("} launch(%pairs_arg: index, %ng_cap_arg: index, %ids_a: buffer, %groups_a: buffer, %group_count_a: buffer, %route_list_a: buffer) {")
+    lines.append("  %n_experts_arg = index.constant 512 : index")
+    lines.append("  %tile_m_arg = index.constant 16 : index")
+    lines.append(route_sort)
     lines.append("  kernel.return")
     lines.append("}")
     lines.append("")
@@ -1140,10 +1186,10 @@ def generate(dflash_fmt: str = "bf16") -> str:
     lines.append("  %c1 = index.constant 1 : index")
     lines.append("  %c512 = index.constant 512 : index")
     lines.append("  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c512, %c1, %c1) : index")
-    lines.append("} launch(%pairs: index, %ng_cap: index, %ids: buffer, %groups: buffer, %gc: buffer, %rlist: buffer) {")
-    lines.append("  %ne = index.constant 512 : index")
-    lines.append("  %tm = index.constant 64 : index")
-    lines.append("  template.apply<@moe.route_sort_tiled>(%ne, %tm, %pairs, %ng_cap, %ids, %groups, %gc, %rlist) : (index, index, index, index, buffer, buffer, buffer, buffer)")
+    lines.append("} launch(%pairs_arg: index, %ng_cap_arg: index, %ids_a: buffer, %groups_a: buffer, %group_count_a: buffer, %route_list_a: buffer) {")
+    lines.append("  %n_experts_arg = index.constant 512 : index")
+    lines.append("  %tile_m_arg = index.constant 64 : index")
+    lines.append(route_sort)
     lines.append("  kernel.return")
     lines.append("}")
     lines.append("")
@@ -1152,9 +1198,10 @@ def generate(dflash_fmt: str = "bf16") -> str:
     lines.append("  %c1 = index.constant 1 : index")
     lines.append("  %c256 = index.constant 256 : index")
     lines.append("  kernel.launch.config workgroups(%c3, %R, %c1) workgroup_size(%c256, %c1, %c1) : index")
-    lines.append("} launch(%T: index, %R: index, %hidden_buf: buffer, %row_map: buffer, %n_active: buffer, %out: buffer) {")
-    lines.append("  %hid = index.constant 2560 : index")
-    lines.append("  template.apply<@runtime.compact_active_rows>(%T, %hid, %R, %hidden_buf, %row_map, %n_active, %out) : (index, index, index, buffer, buffer, buffer, buffer)")
+    lines.append("} launch(%T_arg: index, %max_active_arg: index, %hidden_a: buffer, %row_map_a: buffer, %n_active_a: buffer, %out_a: buffer) {")
+    lines.append("  %hidden_arg = index.constant 2560 : index")
+    lines.append(prefill_body("compact_logits.loom", "runtime.compact_active_rows",
+                              {"T_arg": (8192, 32768)}))
     lines.append("  kernel.return")
     lines.append("}")
     lines.append("")
@@ -1165,7 +1212,7 @@ def generate(dflash_fmt: str = "bf16") -> str:
     lines.append("  %c256 = index.constant 256 : index")
     lines.append("  kernel.launch.config workgroups(%S, %c970, %c1) workgroup_size(%c256, %c1, %c1) : index")
     lines.append("} launch(%S_a: index, %slots: index, %meta: buffer, %logits_b: buffer, %outputs_b: buffer) {")
-    lines.append("  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index")
+    lines.append("  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index")
     lines.append("  %o0 = index.constant 0 : offset")
     lines.append("  %o16 = index.constant 16 : offset")
     lines.append("  %c256 = index.constant 256 : index")
@@ -1207,8 +1254,8 @@ def generate(dflash_fmt: str = "bf16") -> str:
     lines.append("")
     lines.append("config.decl @llm.context : %value: index where [range(%value, 128, 1048576)]")
     lines.append("config.decl @llm.pool : %value: index where [range(%value, 128, 33554432)]")
-    lines.append("config.decl @llm.tokens : %value: index where [range(%value, 1, 4096)]")
-    lines.append("config.decl @llm.spans : %value: index where [range(%value, 1, 4096)]")
+    lines.append("config.decl @llm.tokens : %value: index where [range(%value, 1, 32768)]")
+    lines.append("config.decl @llm.spans : %value: index where [range(%value, 1, 32768)]")
     lines.append("config.def @llm.width = 1 : index")
     lines.append("config.def @llm.epoch_spans = 1 : index")
     lines.append("config.def @llm.epoch_tokens = 1 : index")

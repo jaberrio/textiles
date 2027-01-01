@@ -18,8 +18,8 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_idx_plan_s4") @agnes_qsa_
   %th = index.constant 32 : index
   kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %meta: buffer, %idx_meta: buffer, %idx_ncblk: buffer, %idx_nbk64: buffer, %idx_nfb: buffer, %idx_ns4: buffer, %idx_npack: buffer, %idx_nuse: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
   %c0 = index.constant 0 : index
@@ -129,7 +129,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_idx_score_wmma_s4") @agne
   %o0 = index.constant 0 : offset
   %nv = buffer.view %idx_nbk64_b[%o0] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nb = scalar.assume %n32 [range(%n32, 0, 4096)] : i32
+  %nb = scalar.assume %n32 [range(%n32, 0, 32768)] : i32
   %ny = index.cast %nb : i32 to index
   %c4 = index.constant 4 : index
   %c1 = index.constant 1 : index
@@ -137,9 +137,9 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_idx_score_wmma_s4") @agne
   kernel.launch.config workgroups(%c4, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %max_cblk_a: index, %t_chunk_a: index, %idx_meta: buffer, %iq_b: buffer, %bk_b: buffer, %sc_out_b: buffer) {
   %iq, %bk, %sc_out = buffer.assume.noalias %iq_b, %bk_b, %sc_out_b : buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %max_cblk = index.assume %max_cblk_a [range(%max_cblk_a, 64, 262144), multiple_of(%max_cblk_a, 64)] : index
-  %t_chunk = index.assume %t_chunk_a [range(%t_chunk_a, 0, 4095)] : index
+  %t_chunk = index.assume %t_chunk_a [range(%t_chunk_a, 0, 32767)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -159,8 +159,8 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_idx_score_wmma_s4") @agne
   %im = buffer.view %idx_meta[%o0] : buffer -> view<8xi32>
   %len32 = view.load %im[4] : view<8xi32> -> i32
   %beg32 = view.load %im[6] : view<8xi32> -> i32
-  %len_b = scalar.assume %len32 [range(%len32, 0, 4096)] : i32
-  %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+  %len_b = scalar.assume %len32 [range(%len32, 0, 32768)] : i32
+  %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
   %L = index.cast %len_b : i32 to index
   %beg = index.cast %beg_b : i32 to index
   %t_end_span = index.add %beg, %L : index
@@ -346,9 +346,9 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_idx_radix_top512_s4") @ag
   %ny = scf.select %nz, %c1, %c0 : index
   kernel.launch.config workgroups(%c256, %ny, %c1) workgroup_size(%c256, %c1, %c1) : index
 } launch(%T_a: index, %max_cblk_a: index, %t_chunk_a: index, %idx_meta: buffer, %desc: buffer, %sc_in_b: buffer, %sel_out_b: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %max_cblk = index.assume %max_cblk_a [range(%max_cblk_a, 64, 262144), multiple_of(%max_cblk_a, 64)] : index
-  %t_chunk = index.assume %t_chunk_a [range(%t_chunk_a, 0, 4095)] : index
+  %t_chunk = index.assume %t_chunk_a [range(%t_chunk_a, 0, 32767)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -360,8 +360,8 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_idx_radix_top512_s4") @ag
   %im = buffer.view %idx_meta[%o0] : buffer -> view<8xi32>
   %len32 = view.load %im[4] : view<8xi32> -> i32
   %beg32 = view.load %im[6] : view<8xi32> -> i32
-  %len_b = scalar.assume %len32 [range(%len32, 0, 4096)] : i32
-  %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+  %len_b = scalar.assume %len32 [range(%len32, 0, 32768)] : i32
+  %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
   %L = index.cast %len_b : i32 to index
   %beg = index.cast %beg_b : i32 to index
   %t_end_span = index.add %beg, %L : index
@@ -554,7 +554,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_flash_stride4_wmma") @agn
   %o0 = index.constant 0 : offset
   %nv = buffer.view %idx_ns4_b[%o0] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nb = scalar.assume %n32 [range(%n32, 0, 1024)] : i32
+  %nb = scalar.assume %n32 [range(%n32, 0, 8192)] : i32
   %ny = index.cast %nb : i32 to index
   %c2 = index.constant 2 : index
   %c1 = index.constant 1 : index
@@ -562,7 +562,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_flash_stride4_wmma") @agn
   kernel.launch.config workgroups(%c2, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %qsa_idx_a: index, %pool_a: index, %ctx_a: index, %idx_meta: buffer, %origins: buffer, %arena: buffer, %q_b: buffer, %g_b: buffer, %sel_b: buffer, %out_b: buffer) {
   %q_buf, %g_buf, %sel_buf, %out_buf = buffer.assume.noalias %q_b, %g_b, %sel_b, %out_b : buffer, buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %qsa_idx = index.assume %qsa_idx_a [range(%qsa_idx_a, 0, 13)] : index
   %pool = index.assume %pool_a [range(%pool_a, 128, 33554432)] : index
   %ctx = index.assume %ctx_a [range(%ctx_a, 128, 1048576)] : index
@@ -595,8 +595,8 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_flash_stride4_wmma") @agn
   %beg32 = view.load %im[6] : view<8xi32> -> i32
   %pos0_span32 = view.load %im[7] : view<8xi32> -> i32
   %row_b = scalar.assume %row32 [range(%row32, 0, 3)] : i32
-  %len_b = scalar.assume %len32 [range(%len32, 0, 4096)] : i32
-  %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+  %len_b = scalar.assume %len32 [range(%len32, 0, 32768)] : i32
+  %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
   %pos0_span_b = scalar.assume %pos0_span32 [range(%pos0_span32, 0, 1048575)] : i32
   %row = index.cast %row_b : i32 to index
   %L = index.cast %len_b : i32 to index
@@ -1431,13 +1431,13 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_expand") @agnes_qsa_expan
   %o = index.constant 0 : offset
   %v = buffer.view %n_buf[%o] : buffer -> view<1xi32>
   %nr = view.load %v[0] : view<1xi32> -> i32
-  %na = scalar.assume %nr [range(%nr, 0, 20480)] : i32
+  %na = scalar.assume %nr [range(%nr, 0, 163840)] : i32
   %n = index.cast %na : i32 to index
   %one = index.constant 1 : index
   %th = index.constant 64 : index
   kernel.launch.config workgroups(%n, %one, %one) workgroup_size(%th, %one, %one) : index
 } launch(%T_a: index, %qsa_idx_a: index, %pool_a: index, %ctx_a: index, %idx_meta: buffer, %origins: buffer, %arena: buffer, %dst: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %qsa_idx = index.assume %qsa_idx_a [range(%qsa_idx_a, 0, 13)] : index
   %pool = index.assume %pool_a [range(%pool_a, 128, 33554432)] : index
   %ctx = index.assume %ctx_a [range(%ctx_a, 128, 1048576)] : index
@@ -1458,7 +1458,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_expand") @agnes_qsa_expan
   %len32 = view.load %im[4] : view<8xi32> -> i32
   %pos32 = view.load %im[7] : view<8xi32> -> i32
   %row_b = scalar.assume %row32 [range(%row32, 0, 3)] : i32
-  %len_b = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
+  %len_b = scalar.assume %len32 [range(%len32, 1, 32768)] : i32
   %pos_b = scalar.assume %pos32 [range(%pos32, 0, 1048575)] : i32
   %row = index.cast %row_b : i32 to index
   %len = index.cast %len_b : i32 to index
@@ -1584,7 +1584,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
   %o0 = index.constant 0 : offset
   %nv = buffer.view %idx_ns4_b[%o0] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nb = scalar.assume %n32 [range(%n32, 0, 1024)] : i32
+  %nb = scalar.assume %n32 [range(%n32, 0, 8192)] : i32
   %ny = index.cast %nb : i32 to index
   %c2 = index.constant 2 : index
   %c1 = index.constant 1 : index
@@ -1592,7 +1592,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
   kernel.launch.config workgroups(%c2, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %qsa_idx_a: index, %pool_a: index, %ctx_a: index, %idx_meta: buffer, %origins: buffer, %arena: buffer, %q_b: buffer, %g_b: buffer, %sel_b: buffer, %out_b: buffer, %only_last: i1) {
   %q_buf, %g_buf, %sel_buf, %out_buf = buffer.assume.noalias %q_b, %g_b, %sel_b, %out_b : buffer, buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %qsa_idx = index.assume %qsa_idx_a [range(%qsa_idx_a, 0, 13)] : index
   %pool = index.assume %pool_a [range(%pool_a, 128, 33554432)] : index
   %ctx = index.assume %ctx_a [range(%ctx_a, 128, 1048576)] : index
@@ -1625,8 +1625,8 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
   %beg32 = view.load %im[6] : view<8xi32> -> i32
   %pos0_span32 = view.load %im[7] : view<8xi32> -> i32
   %row_b = scalar.assume %row32 [range(%row32, 0, 3)] : i32
-  %len_b = scalar.assume %len32 [range(%len32, 0, 4096)] : i32
-  %beg_b = scalar.assume %beg32 [range(%beg32, 0, 4095)] : i32
+  %len_b = scalar.assume %len32 [range(%len32, 0, 32768)] : i32
+  %beg_b = scalar.assume %beg32 [range(%beg32, 0, 32767)] : i32
   %pos0_span_b = scalar.assume %pos0_span32 [range(%pos0_span32, 0, 1048575)] : i32
   %row = index.cast %row_b : i32 to index
   %L = index.cast %len_b : i32 to index
@@ -1847,7 +1847,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
       %bo0 = index.add %base_blk, %bl0 : index
       %psi0 = index.assume %bo0 [range(%bo0, 0, 519)] : index
       %pi0 = view.load %blocks[%psi0] : view<520xi32> -> i32
-      %po0 = scalar.assume %pi0 [range(%pi0, 0, 20479)] : i32
+      %po0 = scalar.assume %pi0 [range(%pi0, 0, 163839)] : i32
       %px0 = index.cast %po0 : i32 to index
       %bp0 = index.assume %px0 [lt(%px0, %cap)] : index
       %vh00 = vector.load %vc[%bp0, %hk, %c1, %vc0, %c0] : view<[%cap]x2x2x256x4xf16> -> vector<4xf16>
@@ -1856,7 +1856,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
       %bo1 = index.add %base_blk, %bl1 : index
       %psi1 = index.assume %bo1 [range(%bo1, 0, 519)] : index
       %pi1 = view.load %blocks[%psi1] : view<520xi32> -> i32
-      %po1 = scalar.assume %pi1 [range(%pi1, 0, 20479)] : i32
+      %po1 = scalar.assume %pi1 [range(%pi1, 0, 163839)] : i32
       %px1 = index.cast %po1 : i32 to index
       %bp1 = index.assume %px1 [lt(%px1, %cap)] : index
       %vh01 = vector.load %vc[%bp1, %hk, %c1, %vc0, %c0] : view<[%cap]x2x2x256x4xf16> -> vector<4xf16>
@@ -1865,7 +1865,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
       %bo2 = index.add %base_blk, %bl2 : index
       %psi2 = index.assume %bo2 [range(%bo2, 0, 519)] : index
       %pi2 = view.load %blocks[%psi2] : view<520xi32> -> i32
-      %po2 = scalar.assume %pi2 [range(%pi2, 0, 20479)] : i32
+      %po2 = scalar.assume %pi2 [range(%pi2, 0, 163839)] : i32
       %px2 = index.cast %po2 : i32 to index
       %bp2 = index.assume %px2 [lt(%px2, %cap)] : index
       %vh02 = vector.load %vc[%bp2, %hk, %c1, %vc0, %c0] : view<[%cap]x2x2x256x4xf16> -> vector<4xf16>
@@ -1874,7 +1874,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
       %bo3 = index.add %base_blk, %bl3 : index
       %psi3 = index.assume %bo3 [range(%bo3, 0, 519)] : index
       %pi3 = view.load %blocks[%psi3] : view<520xi32> -> i32
-      %po3 = scalar.assume %pi3 [range(%pi3, 0, 20479)] : i32
+      %po3 = scalar.assume %pi3 [range(%pi3, 0, 163839)] : i32
       %px3 = index.cast %po3 : i32 to index
       %bp3 = index.assume %px3 [lt(%px3, %cap)] : index
       %vh03 = vector.load %vc[%bp3, %hk, %c1, %vc0, %c0] : view<[%cap]x2x2x256x4xf16> -> vector<4xf16>
@@ -1883,7 +1883,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
       %bo4 = index.add %base_blk, %bl4 : index
       %psi4 = index.assume %bo4 [range(%bo4, 0, 519)] : index
       %pi4 = view.load %blocks[%psi4] : view<520xi32> -> i32
-      %po4 = scalar.assume %pi4 [range(%pi4, 0, 20479)] : i32
+      %po4 = scalar.assume %pi4 [range(%pi4, 0, 163839)] : i32
       %px4 = index.cast %po4 : i32 to index
       %bp4 = index.assume %px4 [lt(%px4, %cap)] : index
       %vh04 = vector.load %vc[%bp4, %hk, %c1, %vc0, %c0] : view<[%cap]x2x2x256x4xf16> -> vector<4xf16>
@@ -1892,7 +1892,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
       %bo5 = index.add %base_blk, %bl5 : index
       %psi5 = index.assume %bo5 [range(%bo5, 0, 519)] : index
       %pi5 = view.load %blocks[%psi5] : view<520xi32> -> i32
-      %po5 = scalar.assume %pi5 [range(%pi5, 0, 20479)] : i32
+      %po5 = scalar.assume %pi5 [range(%pi5, 0, 163839)] : i32
       %px5 = index.cast %po5 : i32 to index
       %bp5 = index.assume %px5 [lt(%px5, %cap)] : index
       %vh05 = vector.load %vc[%bp5, %hk, %c1, %vc0, %c0] : view<[%cap]x2x2x256x4xf16> -> vector<4xf16>
@@ -1901,7 +1901,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
       %bo6 = index.add %base_blk, %bl6 : index
       %psi6 = index.assume %bo6 [range(%bo6, 0, 519)] : index
       %pi6 = view.load %blocks[%psi6] : view<520xi32> -> i32
-      %po6 = scalar.assume %pi6 [range(%pi6, 0, 20479)] : i32
+      %po6 = scalar.assume %pi6 [range(%pi6, 0, 163839)] : i32
       %px6 = index.cast %po6 : i32 to index
       %bp6 = index.assume %px6 [lt(%px6, %cap)] : index
       %vh06 = vector.load %vc[%bp6, %hk, %c1, %vc0, %c0] : view<[%cap]x2x2x256x4xf16> -> vector<4xf16>
@@ -1910,7 +1910,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
       %bo7 = index.add %base_blk, %bl7 : index
       %psi7 = index.assume %bo7 [range(%bo7, 0, 519)] : index
       %pi7 = view.load %blocks[%psi7] : view<520xi32> -> i32
-      %po7 = scalar.assume %pi7 [range(%pi7, 0, 20479)] : i32
+      %po7 = scalar.assume %pi7 [range(%pi7, 0, 163839)] : i32
       %px7 = index.cast %po7 : i32 to index
       %bp7 = index.assume %px7 [lt(%px7, %cap)] : index
       %vh07 = vector.load %vc[%bp7, %hk, %c1, %vc0, %c0] : view<[%cap]x2x2x256x4xf16> -> vector<4xf16>

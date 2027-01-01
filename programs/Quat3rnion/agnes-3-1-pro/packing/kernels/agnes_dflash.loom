@@ -17,8 +17,8 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_hist") @agnes_warm_hist(%S: 
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%S, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %accepted: buffer, %carry: buffer, %tokens: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
   %c0 = index.constant 0 : index
@@ -53,9 +53,9 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_hist") @agnes_warm_hist(%S: 
       %mixed_w = view.load %hdr[2] : view<4xi32> -> i32
       %is_mixed = scalar.cmpi ne, %mixed_w, %z32 : i32
 
-      %len_b = scalar.assume %len [range(%len, 1, 4096)] : i32
+      %len_b = scalar.assume %len [range(%len, 1, 32768)] : i32
       %len_i = index.cast %len_b : i32 to index
-      %cur_b = scalar.assume %cur32 [range(%cur32, 0, 4095)] : i32
+      %cur_b = scalar.assume %cur32 [range(%cur32, 0, 32767)] : i32
       %cur_i = index.cast %cur_b : i32 to index
       %rmask = scalar.constant 65535 : i32
 
@@ -111,8 +111,8 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_build_list") @agnes_warm_bui
   %c1 = index.constant 1 : index
   kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
 } launch(%T_a: index, %S_a: index, %accepted: buffer, %warm_list: buffer, %n_warm: buffer) {
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
-  %S = index.assume %S_a [range(%S_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
+  %S = index.assume %S_a [range(%S_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
   %c0 = index.constant 0 : index
@@ -125,7 +125,7 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_build_list") @agnes_warm_bui
   %nwv = buffer.view %n_warm[%o0] : buffer -> view<1xi32>
 
   %cnt32 = view.load %hdr[0] : view<4xi32> -> i32
-  %cnt_b = scalar.assume %cnt32 [range(%cnt32, 0, 4096)] : i32
+  %cnt_b = scalar.assume %cnt32 [range(%cnt32, 0, 32768)] : i32
   %cnt_i = index.cast %cnt_b : i32 to index
   %live = index.min %cnt_i, %S : index
 
@@ -137,7 +137,7 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_build_list") @agnes_warm_bui
       %pos0 = view.load %plan[%sb, 1] : view<[%S]x9xi32> -> i32
       %row32 = view.load %plan[%sb, 3] : view<[%S]x9xi32> -> i32
       %cur32 = view.load %plan[%sb, 4] : view<[%S]x9xi32> -> i32
-      %lb = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
+      %lb = scalar.assume %len32 [range(%len32, 1, 32768)] : i32
       %li = index.cast %lb : i32 to index
       %c2048 = index.constant 2048 : index
       %over = index.cmp ugt, %li, %c2048 : index
@@ -176,7 +176,7 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_gather_taps") @agnes_warm_ga
   %o0 = index.constant 0 : offset
   %nv = buffer.view %n_live_b[%o0] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nb = scalar.assume %n32 [range(%n32, 0, 4096)] : i32
+  %nb = scalar.assume %n32 [range(%n32, 0, 32768)] : i32
   %ny = index.cast %nb : i32 to index
   %c50 = index.constant 50 : index
   %c1 = index.constant 1 : index
@@ -184,7 +184,7 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_gather_taps") @agnes_warm_ga
   kernel.launch.config workgroups(%c50, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %res_b: buffer, %warm_list: buffer, %out_b: buffer) {
   %res, %wlist, %out = buffer.assume.noalias %res_b, %warm_list, %out_b : buffer, buffer, buffer
-  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c256 = index.constant 256 : index
   %wg = kernel.workgroup.id<x> : index
@@ -196,7 +196,7 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_gather_taps") @agnes_warm_ga
 
   %wlv = buffer.view %wlist[%o0] : buffer -> view<[%T]x3xi32>
   %t32 = view.load %wlv[%k, 0] : view<[%T]x3xi32> -> i32
-  %tb = scalar.assume %t32 [range(%t32, 0, 4095)] : i32
+  %tb = scalar.assume %t32 [range(%t32, 0, 32767)] : i32
   %ti_r = index.cast %tb : i32 to index
   %ti = index.assume %ti_r [lt(%ti_r, %T)] : index
   %rv = buffer.view %res[%o0] : buffer -> view<[%T]x12800xbf16>
@@ -216,7 +216,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_bf16_wmma_t16") @agnes_df_bf16
   %c16 = scalar.constant 16 : i32
   %np = scalar.addi %n32, %c15 : i32
   %nt = scalar.divui %np, %c16 : i32
-  %nt_b = scalar.assume %nt [range(%nt, 0, 256)] : i32
+  %nt_b = scalar.assume %nt [range(%nt, 0, 2048)] : i32
   %ny = index.cast %nt_b : i32 to index
   %c1 = index.constant 1 : index
   %th = index.constant 128 : index
@@ -225,7 +225,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_bf16_wmma_t16") @agnes_df_bf16
   %x, %w, %out = buffer.assume.noalias %x_b, %w_b, %out_b : buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %Tcap = index.assume %Tcap_a [range(%Tcap_a, 1, 4096)] : index
+  %Tcap = index.assume %Tcap_a [range(%Tcap_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -238,7 +238,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_bf16_wmma_t16") @agnes_df_bf16
 
   %nv = buffer.view %n_live_b[%o0] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nb = scalar.assume %n32 [range(%n32, 0, 4096)] : i32
+  %nb = scalar.assume %n32 [range(%n32, 0, 32768)] : i32
   %T_r = index.cast %nb : i32 to index
   %T = index.min %T_r, %Tcap : index
 
@@ -352,7 +352,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_fp8_wmma_t16") @agnes_df_fp8_w
   %c16 = scalar.constant 16 : i32
   %np = scalar.addi %n32, %c15 : i32
   %nt = scalar.divui %np, %c16 : i32
-  %nt_b = scalar.assume %nt [range(%nt, 0, 256)] : i32
+  %nt_b = scalar.assume %nt [range(%nt, 0, 2048)] : i32
   %ny = index.cast %nt_b : i32 to index
   %c1 = index.constant 1 : index
   %th = index.constant 128 : index
@@ -361,7 +361,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_fp8_wmma_t16") @agnes_df_fp8_w
   %x, %codes, %scales, %out = buffer.assume.noalias %x_b, %codes_b, %scales_b, %out_b : buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %Tcap = index.assume %Tcap_a [range(%Tcap_a, 1, 4096)] : index
+  %Tcap = index.assume %Tcap_a [range(%Tcap_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -374,7 +374,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_fp8_wmma_t16") @agnes_df_fp8_w
 
   %nv = buffer.view %n_live_b[%o0] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nb = scalar.assume %n32 [range(%n32, 0, 4096)] : i32
+  %nb = scalar.assume %n32 [range(%n32, 0, 32768)] : i32
   %T_r = index.cast %nb : i32 to index
   %T = index.min %T_r, %Tcap : index
 
@@ -905,13 +905,13 @@ kernel.def target(@agnes_df_w32) export("agnes_df_rmsnorm") @agnes_df_rmsnorm(%n
   %o0 = index.constant 0 : offset
   %nv = buffer.view %n_live_b[%o0] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nb = scalar.assume %n32 [range(%n32, 0, 4096)] : i32
+  %nb = scalar.assume %n32 [range(%n32, 0, 32768)] : i32
   %ny = index.cast %nb : i32 to index
   %c1 = index.constant 1 : index
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c1, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%Tcap_a: index, %x_b: buffer, %w_b: buffer, %out_b: buffer) {
-  %Tcap = index.assume %Tcap_a [range(%Tcap_a, 1, 4096)] : index
+  %Tcap = index.assume %Tcap_a [range(%Tcap_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -959,14 +959,14 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_kv_store") @agnes_warm_kv_st
   %o0 = index.constant 0 : offset
   %nv = buffer.view %n_live_b[%o0] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nb = scalar.assume %n32 [range(%n32, 0, 4096)] : i32
+  %nb = scalar.assume %n32 [range(%n32, 0, 32768)] : i32
   %ny = index.cast %nb : i32 to index
   %c8 = index.constant 8 : index
   %c1 = index.constant 1 : index
   %th = index.constant 128 : index
   kernel.launch.config workgroups(%c8, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%Tcap_a: index, %layer_a: index, %warm_list: buffer, %k_in: buffer, %v_in: buffer, %kn_w: buffer, %carry: buffer) {
-  %Tcap = index.assume %Tcap_a [range(%Tcap_a, 1, 4096)] : index
+  %Tcap = index.assume %Tcap_a [range(%Tcap_a, 1, 32768)] : index
   %layer = index.assume %layer_a [range(%layer_a, 0, 4)] : index
   %o0 = index.constant 0 : offset
   %c64 = index.constant 64 : index
@@ -1061,8 +1061,8 @@ kernel.def target(@agnes_df_w32) export("agnes_ngram6_propose") @agnes_ngram6_pr
 } launch(%S_cap_a: index, %W_a: index, %ep_S_a: index, %ep_T_a: index, %meta: buffer, %tokens: buffer, %carry: buffer, %need_df: buffer) {
   %S_cap = index.assume %S_cap_a [range(%S_cap_a, 1, 4)] : index
   %W = index.assume %W_a [range(%W_a, 2, 8)] : index
-  %ep_S = index.assume %ep_S_a [range(%ep_S_a, 1, 4096)] : index
-  %ep_T = index.assume %ep_T_a [range(%ep_T_a, 1, 4096)] : index
+  %ep_S = index.assume %ep_S_a [range(%ep_S_a, 1, 32768)] : index
+  %ep_T = index.assume %ep_T_a [range(%ep_T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
   %c0 = index.constant 0 : index
@@ -1112,7 +1112,7 @@ kernel.def target(@agnes_df_w32) export("agnes_ngram6_propose") @agnes_ngram6_pr
       %chdr = buffer.view %carry[%coff] : buffer -> view<64xi32>
       %hlen = view.load %chdr[0] : view<64xi32> -> i32
       %hend = view.load %chdr[1] : view<64xi32> -> i32
-      %cur_b = scalar.assume %cur32 [range(%cur32, 0, 4095)] : i32
+      %cur_b = scalar.assume %cur32 [range(%cur32, 0, 32767)] : i32
       %cur_i = index.cast %cur_b : i32 to index
       %cur = index.assume %cur_i [lt(%cur_i, %ep_T)] : index
       %q5 = scf.if %is_mixed -> (i32) {
@@ -1243,8 +1243,8 @@ kernel.def target(@agnes_df_w32) export("agnes_df_embed_init") @agnes_df_embed_i
 } launch(%S_cap_a: index, %W_a: index, %ep_S_a: index, %ep_T_a: index, %meta: buffer, %tokens: buffer, %df_span_map: buffer, %emb_w: buffer, %df_h: buffer) {
   %S_cap = index.assume %S_cap_a [range(%S_cap_a, 1, 4)] : index
   %W = index.assume %W_a [range(%W_a, 2, 8)] : index
-  %ep_S = index.assume %ep_S_a [range(%ep_S_a, 1, 4096)] : index
-  %ep_T = index.assume %ep_T_a [range(%ep_T_a, 1, 4096)] : index
+  %ep_S = index.assume %ep_S_a [range(%ep_S_a, 1, 32768)] : index
+  %ep_T = index.assume %ep_T_a [range(%ep_T_a, 1, 32768)] : index
   %Bcap = index.mul %S_cap, %W : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
@@ -1265,12 +1265,12 @@ kernel.def target(@agnes_df_w32) export("agnes_df_embed_init") @agnes_df_embed_i
   %tok_id = scf.if %is_b0 -> (i32) {
     %mapv = buffer.view %df_span_map[%o0] : buffer -> view<[%S_cap]xi32>
     %s32 = view.load %mapv[%ds] : view<[%S_cap]xi32> -> i32
-    %sb = scalar.assume %s32 [range(%s32, 0, 4095)] : i32
+    %sb = scalar.assume %s32 [range(%s32, 0, 32767)] : i32
     %si_r = index.cast %sb : i32 to index
     %si = index.assume %si_r [lt(%si_r, %ep_S)] : index
     %plan = buffer.view %meta[%o16] : buffer -> view<[%ep_S]x9xi32>
     %cur32 = view.load %plan[%si, 4] : view<[%ep_S]x9xi32> -> i32
-    %cb = scalar.assume %cur32 [range(%cur32, 0, 4095)] : i32
+    %cb = scalar.assume %cur32 [range(%cur32, 0, 32767)] : i32
     %ci_r = index.cast %cb : i32 to index
     %ci = index.assume %ci_r [lt(%ci_r, %ep_T)] : index
     %hdr = buffer.view %meta[%o0] : buffer -> view<4xi32>
@@ -1491,7 +1491,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_qkv_prep") @agnes_df_qkv_prep(
 } launch(%S_cap_a: index, %W_a: index, %ep_S_a: index, %meta: buffer, %df_span_map: buffer, %q_in: buffer, %k_in: buffer, %v_in: buffer, %qn_w: buffer, %kn_w: buffer, %q_out: buffer, %sk_out: buffer, %sv_out: buffer) {
   %S_cap = index.assume %S_cap_a [range(%S_cap_a, 1, 4)] : index
   %W = index.assume %W_a [range(%W_a, 2, 8)] : index
-  %ep_S = index.assume %ep_S_a [range(%ep_S_a, 1, 4096)] : index
+  %ep_S = index.assume %ep_S_a [range(%ep_S_a, 1, 32768)] : index
   %Bcap = index.mul %S_cap, %W : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
@@ -1508,7 +1508,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_qkv_prep") @agnes_df_qkv_prep(
   %b32 = index.cast %b : index to i32
   %mapv = buffer.view %df_span_map[%o0] : buffer -> view<[%S_cap]xi32>
   %s32 = view.load %mapv[%ds] : view<[%S_cap]xi32> -> i32
-  %sb = scalar.assume %s32 [range(%s32, 0, 4095)] : i32
+  %sb = scalar.assume %s32 [range(%s32, 0, 32767)] : i32
   %si_r = index.cast %sb : i32 to index
   %si = index.assume %si_r [lt(%si_r, %ep_S)] : index
   %plan = buffer.view %meta[%o16] : buffer -> view<[%ep_S]x9xi32>
@@ -1615,7 +1615,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_attn_bidir") @agnes_df_attn_bi
 } launch(%S_cap_a: index, %W_a: index, %ep_S_a: index, %layer_a: index, %meta: buffer, %df_span_map: buffer, %carry: buffer, %q_b: buffer, %sk_b: buffer, %sv_b: buffer, %out_b: buffer) {
   %S_cap = index.assume %S_cap_a [range(%S_cap_a, 1, 4)] : index
   %W = index.assume %W_a [range(%W_a, 2, 8)] : index
-  %ep_S = index.assume %ep_S_a [range(%ep_S_a, 1, 4096)] : index
+  %ep_S = index.assume %ep_S_a [range(%ep_S_a, 1, 32768)] : index
   %layer = index.assume %layer_a [range(%layer_a, 0, 4)] : index
   %Bcap = index.mul %S_cap, %W : index
   %o0 = index.constant 0 : offset
@@ -1635,7 +1635,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_attn_bidir") @agnes_df_attn_bi
   %ds_base = index.mul %ds, %W : index
   %mapv = buffer.view %df_span_map[%o0] : buffer -> view<[%S_cap]xi32>
   %s32 = view.load %mapv[%ds] : view<[%S_cap]xi32> -> i32
-  %sb = scalar.assume %s32 [range(%s32, 0, 4095)] : i32
+  %sb = scalar.assume %s32 [range(%s32, 0, 32767)] : i32
   %si_r = index.cast %sb : i32 to index
   %si = index.assume %si_r [lt(%si_r, %ep_S)] : index
   %plan = buffer.view %meta[%o16] : buffer -> view<[%ep_S]x9xi32>
@@ -1992,8 +1992,8 @@ kernel.def target(@agnes_df_w32) export("agnes_df_selector_commit") @agnes_df_se
   %S_cap = index.assume %S_cap_a [range(%S_cap_a, 1, 4)] : index
   %Pcap = index.assume %Pcap_a [range(%Pcap_a, 1, 28)] : index
   %W = index.assume %W_a [range(%W_a, 2, 8)] : index
-  %ep_S = index.assume %ep_S_a [range(%ep_S_a, 1, 4096)] : index
-  %ep_T = index.assume %ep_T_a [range(%ep_T_a, 1, 4096)] : index
+  %ep_S = index.assume %ep_S_a [range(%ep_S_a, 1, 32768)] : index
+  %ep_T = index.assume %ep_T_a [range(%ep_T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %o16 = index.constant 16 : offset
   %c0 = index.constant 0 : index
@@ -2008,7 +2008,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_selector_commit") @agnes_df_se
 
   %mapv = buffer.view %df_span_map[%o0] : buffer -> view<[%S_cap]xi32>
   %s32 = view.load %mapv[%ds] : view<[%S_cap]xi32> -> i32
-  %sb = scalar.assume %s32 [range(%s32, 0, 4095)] : i32
+  %sb = scalar.assume %s32 [range(%s32, 0, 32767)] : i32
   %si_r = index.cast %sb : i32 to index
   %si = index.assume %si_r [lt(%si_r, %ep_S)] : index
   %hdr = buffer.view %meta[%o0] : buffer -> view<4xi32>
@@ -2027,7 +2027,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_selector_commit") @agnes_df_se
   %plan = buffer.view %meta[%o16] : buffer -> view<[%ep_S]x9xi32>
   %len32 = view.load %plan[%si, 0] : view<[%ep_S]x9xi32> -> i32
   %cur32 = view.load %plan[%si, 4] : view<[%ep_S]x9xi32> -> i32
-  %cb = scalar.assume %cur32 [range(%cur32, 0, 4095)] : i32
+  %cb = scalar.assume %cur32 [range(%cur32, 0, 32767)] : i32
   %cur_r = index.cast %cb : i32 to index
   %cur = index.assume %cur_r [lt(%cur_r, %ep_T)] : index
 
@@ -2247,7 +2247,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_tile_x") @agnes_df_tile_x(%kb:
   %tile = scalar.constant 16 : i32
   %np = scalar.addi %n32, %add : i32
   %nrows = scalar.divui %np, %tile : i32
-  %nt_b = scalar.assume %nrows [range(%nrows, 0, 256)] : i32
+  %nt_b = scalar.assume %nrows [range(%nrows, 0, 2048)] : i32
   %ny = index.cast %nt_b : i32 to index
 
   %one = index.constant 1 : index
@@ -2255,11 +2255,11 @@ kernel.def target(@agnes_df_w32) export("agnes_df_tile_x") @agnes_df_tile_x(%kb:
   kernel.launch.config workgroups(%kb, %ny, %one) workgroup_size(%th, %one, %one) : index
 } launch(%n_a: index, %k_a: index, %x_b: buffer, %n_live_b: buffer, %out_b: buffer) {
   %x, %out = buffer.assume.noalias %x_b, %out_b : buffer, buffer
-  %cap = index.assume %n_a [range(%n_a, 1, 4096)] : index
+  %cap = index.assume %n_a [range(%n_a, 1, 32768)] : index
   %off_n = index.constant 0 : offset
   %nv = buffer.view %n_live_b[%off_n] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nl = scalar.assume %n32 [range(%n32, 1, 4096)] : i32
+  %nl = scalar.assume %n32 [range(%n32, 1, 32768)] : i32
   %ntmp = index.cast %nl : i32 to index
   %n = index.min %ntmp, %cap : index
   %k = index.assume %k_a [range(%k_a, 64, 32768), multiple_of(%k_a, 64)] : index
@@ -2306,7 +2306,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_tile_h") @agnes_df_tile_h(%kb:
   %tile = scalar.constant 16 : i32
   %np = scalar.addi %n32, %add : i32
   %nrows = scalar.divui %np, %tile : i32
-  %nt_b = scalar.assume %nrows [range(%nrows, 0, 256)] : i32
+  %nt_b = scalar.assume %nrows [range(%nrows, 0, 2048)] : i32
   %ny = index.cast %nt_b : i32 to index
 
   %one = index.constant 1 : index
@@ -2314,11 +2314,11 @@ kernel.def target(@agnes_df_w32) export("agnes_df_tile_h") @agnes_df_tile_h(%kb:
   kernel.launch.config workgroups(%kb, %ny, %one) workgroup_size(%th, %one, %one) : index
 } launch(%n_a: index, %k_a: index, %x_b: buffer, %n_live_b: buffer, %out_b: buffer) {
   %x, %out = buffer.assume.noalias %x_b, %out_b : buffer, buffer
-  %cap = index.assume %n_a [range(%n_a, 1, 4096)] : index
+  %cap = index.assume %n_a [range(%n_a, 1, 32768)] : index
   %off_n = index.constant 0 : offset
   %nv = buffer.view %n_live_b[%off_n] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nl = scalar.assume %n32 [range(%n32, 1, 4096)] : i32
+  %nl = scalar.assume %n32 [range(%n32, 1, 32768)] : i32
   %ntmp = index.cast %nl : i32 to index
   %n = index.min %ntmp, %cap : index
   %k = index.assume %k_a [range(%k_a, 64, 32768), multiple_of(%k_a, 64)] : index
@@ -2366,7 +2366,7 @@ kernel.def target(@agnes_df_w32) export("agnes_df_warm_wmma64") @agnes_df_warm_w
   %tile = scalar.constant 64 : i32
   %np = scalar.addi %n32, %add : i32
   %nrows = scalar.divui %np, %tile : i32
-  %nt_b = scalar.assume %nrows [range(%nrows, 0, 64)] : i32
+  %nt_b = scalar.assume %nrows [range(%nrows, 0, 512)] : i32
   %ny = index.cast %nt_b : i32 to index
 
   %c1 = index.constant 1 : index
@@ -2376,11 +2376,11 @@ kernel.def target(@agnes_df_w32) export("agnes_df_warm_wmma64") @agnes_df_warm_w
   %x, %codes, %out = buffer.assume.noalias %x_b, %codes_b, %out_b : buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 128, 262144), multiple_of(%M_a, 128)] : index
   %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
-  %cap = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %cap = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %off_n = index.constant 0 : offset
   %nv = buffer.view %n_live_b[%off_n] : buffer -> view<1xi32>
   %n32 = view.load %nv[0] : view<1xi32> -> i32
-  %nl = scalar.assume %n32 [range(%n32, 1, 4096)] : i32
+  %nl = scalar.assume %n32 [range(%n32, 1, 32768)] : i32
   %ntmp = index.cast %nl : i32 to index
   %T = index.min %ntmp, %cap : index
   %c0 = index.constant 0 : index

@@ -14,8 +14,8 @@ kernel.def export("agnes_ple_gather_hist") @agnes_ple_gather_hist(%spans: index)
   %wave = index.constant 32 : index
   kernel.launch.config workgroups(%spans, %c1, %c1) workgroup_size(%wave, %c1, %c1) : index
 } launch(%t_arg: index, %s_arg: index, %meta: buffer, %tokens: buffer, %origins: buffer, %arena: buffer, %scratch: buffer) {
-  %T = index.assume %t_arg [range(%t_arg, 1, 4096)] : index
-  %S = index.assume %s_arg [range(%s_arg, 1, 4096)] : index
+  %T = index.assume %t_arg [range(%t_arg, 1, 32768)] : index
+  %S = index.assume %s_arg [range(%s_arg, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %header = index.constant 16 : offset
   %history = index.constant 137650176 : offset
@@ -39,8 +39,8 @@ kernel.def export("agnes_ple_gather_hist") @agnes_ple_gather_hist(%spans: index)
     %pos32 = view.load %plan[%s, 1] : view<[%S]x9xi32> -> i32
     %row32 = view.load %plan[%s, 3] : view<[%S]x9xi32> -> i32
     %start32 = view.load %plan[%s, 4] : view<[%S]x9xi32> -> i32
-    %length = scalar.assume %len32 [range(%len32, 1, 4096)] : i32
-    %begin32 = scalar.assume %start32 [range(%start32, 0, 4095)] : i32
+    %length = scalar.assume %len32 [range(%len32, 1, 32768)] : i32
+    %begin32 = scalar.assume %start32 [range(%start32, 0, 32767)] : i32
     %len = index.cast %length : i32 to index
     %start = index.cast %begin32 : i32 to index
     %base = index.mul %start, %c3 : index
@@ -106,8 +106,8 @@ kernel.def export("agnes_ple_records") @agnes_ple_records(%tokens: index) {
   %wave = index.constant 32 : index
   kernel.launch.config workgroups(%tokens, %c4, %c1) workgroup_size(%wave, %c1, %c1) : index
 } launch(%t_arg: index, %s_arg: index, %meta: buffer, %origins: buffer, %arena: buffer, %scratch: buffer, %multipliers: buffer, %primes: buffer, %local_offsets: buffer, %requests: buffer) {
-  %T = index.assume %t_arg [range(%t_arg, 1, 4096)] : index
-  %S = index.assume %s_arg [range(%s_arg, 1, 4096)] : index
+  %T = index.assume %t_arg [range(%t_arg, 1, 32768)] : index
+  %S = index.assume %s_arg [range(%s_arg, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %header = index.constant 16 : offset
   %history = index.constant 137650176 : offset
@@ -138,7 +138,7 @@ kernel.def export("agnes_ple_records") @agnes_ple_records(%tokens: index) {
   %lane = kernel.workitem.id<x> : index
   %t32 = index.cast %t : index to i32
   %count = view.load %hdr[0] : view<4xi32> -> i32
-  %bounded = scalar.assume %count [range(%count, 0, 4096)] : i32
+  %bounded = scalar.assume %count [range(%count, 0, 32768)] : i32
   %live = index.cast %bounded : i32 to index
   %capacity = index.mul %T, %c4 : index
   %stride = index.add %capacity, %c1 : index
@@ -174,7 +174,7 @@ kernel.def export("agnes_ple_records") @agnes_ple_records(%tokens: index) {
     %local = scalar.subi %t32, %begin : i32
     %inside = scalar.cmpi ult, %local, %len : i32
     scf.if %inside {
-      %start32 = scalar.assume %begin [range(%begin, 0, 4095)] : i32
+      %start32 = scalar.assume %begin [range(%begin, 0, 32767)] : i32
       %packed = index.cast %start32 : i32 to index
       // current = 3 * packed + (t - packed) + 2 = 2 * packed + t + 2
       %base = index.madd %packed, %c2, %t : index
@@ -184,11 +184,11 @@ kernel.def export("agnes_ple_records") @agnes_ple_records(%tokens: index) {
         %col = index.assume %lane [range(%lane, 0, 3)] : index
         %head = index.madd %grp, %c4, %col : index
         %hb = index.assume %head [range(%head, 0, 15)] : index
-        %p0 = index.assume %current [range(%current, 2, 12287), lt(%current, %size)] : index
+        %p0 = index.assume %current [range(%current, 2, 98303), lt(%current, %size)] : index
         %p1_r = index.sub %current, %c1 : index
-        %p1 = index.assume %p1_r [range(%p1_r, 1, 12286), lt(%p1_r, %size)] : index
+        %p1 = index.assume %p1_r [range(%p1_r, 1, 98302), lt(%p1_r, %size)] : index
         %p2_r = index.sub %current, %c2 : index
-        %p2 = index.assume %p2_r [range(%p2_r, 0, 12285), lt(%p2_r, %size)] : index
+        %p2 = index.assume %p2_r [range(%p2_r, 0, 98301), lt(%p2_r, %size)] : index
         %id0 = view.load %seq[%p0] : view<[%size]xi32> -> i32
         %id1 = view.load %seq[%p1] : view<[%size]xi32> -> i32
         %id2_raw = view.load %seq[%p2] : view<[%size]xi32> -> i32
@@ -258,7 +258,7 @@ kernel.def export("agnes_ple_records") @agnes_ple_records(%tokens: index) {
         %tail = buffer.view %arena[%dest] : buffer -> view<2xi32>
         %j = index.assume %lane [range(%lane, 0, 1)] : index
         %p = index.sub %current, %j : index
-        %pb = index.assume %p [range(%p, 0, 12287), lt(%p, %size)] : index
+        %pb = index.assume %p [range(%p, 0, 98303), lt(%p, %size)] : index
         %id = view.load %seq[%pb] : view<[%size]xi32> -> i32
         view.store %id, %tail[%j] : i32, view<2xi32>
       }
@@ -287,8 +287,8 @@ kernel.def export("agnes_ple_records") @agnes_ple_records(%tokens: index) {
   kernel.return
 }
 
-config.decl @llm.tokens : %value: index where [range(%value, 1, 4096)]
-config.decl @llm.spans : %value: index where [range(%value, 1, 4096)]
+config.decl @llm.tokens : %value: index where [range(%value, 1, 32768)]
+config.decl @llm.spans : %value: index where [range(%value, 1, 32768)]
 
 // For each file, try one representative per hash bucket. Only coalesce a
 // request if its full source byte offset matches. Collisions keep a normal read.
@@ -300,7 +300,7 @@ kernel.def export("agnes_ple_unique") @agnes_ple_unique() {
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%four, %one, %one) workgroup_size(%th, %one, %one) : index
 } launch(%t_arg: index, %raw: buffer, %requests: buffer, %residual: buffer) {
-  %T = index.assume %t_arg [range(%t_arg, 1, 4096)] : index
+  %T = index.assume %t_arg [range(%t_arg, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -325,7 +325,7 @@ kernel.def export("agnes_ple_unique") @agnes_ple_unique() {
   %rec = buffer.view %raw[%start] : buffer -> view<[%capacity]x8xi64>
   %out = buffer.view %requests[%start] : buffer -> view<[%capacity]x8xi64>
   %live = view.load %hdr[0] : view<8xi64> -> i64
-  %bound = scalar.assume %live [range(%live, 1, 16384)] : i64
+  %bound = scalar.assume %live [range(%live, 1, 131072)] : i64
   %n = index.cast %bound : i64 to index
   %sz = index.constant 65536 : offset
   %off_counter = index.constant 65532 : offset
@@ -373,7 +373,7 @@ kernel.def export("agnes_ple_unique") @agnes_ple_unique() {
         %pos = index.cast %norm : i32 to index
         %key = index.rem %pos, %bins : index
         %rep32 = view.load %winner[%key] : view<16381xi32> -> i32
-        %rep_b = scalar.assume %rep32 [range(%rep32, 0, 16383)] : i32
+        %rep_b = scalar.assume %rep32 [range(%rep32, 0, 131071)] : i32
         %idx = index.cast %rep_b : i32 to index
         %rep = index.assume %idx [lt(%idx, %capacity)] : index
         %ref_addr = view.load %rec[%rep, 0] : view<[%capacity]x8xi64> -> i64
@@ -423,7 +423,7 @@ kernel.def export("agnes_ple_unique") @agnes_ple_unique() {
         %pos = index.cast %norm : i32 to index
         %key = index.rem %pos, %bins : index
         %rep32 = view.load %winner[%key] : view<16381xi32> -> i32
-        %rep_b = scalar.assume %rep32 [range(%rep32, 0, 16383)] : i32
+        %rep_b = scalar.assume %rep32 [range(%rep32, 0, 131071)] : i32
         %idx = index.cast %rep_b : i32 to index
         %rep = index.assume %idx [lt(%idx, %capacity)] : index
         %ref_addr = view.load %rec[%rep, 0] : view<[%capacity]x8xi64> -> i64
@@ -439,7 +439,7 @@ kernel.def export("agnes_ple_unique") @agnes_ple_unique() {
         %keep = index.cmp eq, %owner, %k : index
         scf.if %keep {
           %next = view.atomic.rmw<addi> %one, %count[0] {ordering = relaxed, scope = workgroup} : i32, view<1xi32> -> i32
-          %nb = scalar.assume %next [range(%next, 0, 16383)] : i32
+          %nb = scalar.assume %next [range(%next, 0, 131071)] : i32
           %j = index.cast %nb : i32 to index
           %slot = index.assume %j [lt(%j, %capacity)] : index
           scf.for %h = [%c0 to %c8 step %c1] unroll {
@@ -498,5 +498,119 @@ command.def public @llm_ple_requests() launch(%weights: buffer, %metadata: buffe
   } else {
     kernel.launch @agnes_ple_records[%T](%T, %S, %metadata, %origins, %arena, %seq, %mul, %primes, %loc_off, %requests) : [index](index, index, buffer, buffer, buffer, buffer, view<24xi8>, view<128xi8>, view<128xi8>, buffer)
   }
+  command.return
+}
+
+// The span has a short suffix after a whole number of stock 4K chunks.
+// Keep its original length outside the metadata header. Word 2 belongs to
+// mixed text and image records. Only single-span text can use this path.
+kernel.def export("agnes_edge_head_kernel") @agnes_edge_head_kernel() {
+  %one = index.constant 1 : index
+  kernel.launch.config workgroups(%one, %one, %one) workgroup_size(%one, %one, %one) : index
+} launch(%metadata: buffer, %tokens: buffer, %saved: buffer) {
+  %o = index.constant 0 : offset
+  %m = buffer.view %metadata[%o] : buffer -> view<13xi32>
+  %length = buffer.view %saved[%o] : buffer -> view<1xi32>
+  %mask = scalar.constant 4095 : i32
+  %len = view.load %m[4] : view<13xi32> -> i32
+  %tail = scalar.andi %len, %mask : i32
+  %head = scalar.subi %len, %tail : i32
+  view.store %len, %length[0] : i32, view<1xi32>
+  view.store %head, %m[3] : i32, view<13xi32>
+  view.store %head, %m[4] : i32, view<13xi32>
+  kernel.return
+}
+command.def public @agnes_edge_head() launch(%metadata: buffer, %tokens: buffer, %saved: buffer, %arena: buffer, %residual: buffer) {
+  kernel.launch @agnes_edge_head_kernel[](%metadata, %tokens, %saved) : [](buffer, buffer, buffer)
+  command.return
+}
+
+kernel.def export("agnes_edge_tail_kernel") @agnes_edge_tail_kernel() {
+  %one = index.constant 1 : index
+  kernel.launch.config workgroups(%one, %one, %one) workgroup_size(%one, %one, %one) : index
+} launch(%metadata: buffer, %tokens: buffer, %saved: buffer) {
+  %o = index.constant 0 : offset
+  %m = buffer.view %metadata[%o] : buffer -> view<14xi32>
+  %length = buffer.view %saved[%o] : buffer -> view<1xi32>
+  %mask = scalar.constant 4095 : i32
+  %len = view.load %length[0] : view<1xi32> -> i32
+  %tail = scalar.andi %len, %mask : i32
+  %head = scalar.subi %len, %tail : i32
+  %val = scalar.assume %len [range(%len, 4097, 32768)] : i32
+  %n = index.cast %val : i32 to index
+  %safe = scalar.assume %tail [range(%tail, 1, 32)] : i32
+  %k = index.cast %safe : i32 to index
+  %x = buffer.view %tokens[%o] : buffer -> view<[%n]xi32>
+  %off = index.sub %n, %k : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  scf.for %i = [%c0 to %k step %c1] {
+    %a = index.assume %i [lt(%i, %n)] : index
+    %r = index.add %off, %i : index
+    %b = index.assume %r [lt(%r, %n)] : index
+    %old = view.load %x[%a] : view<[%n]xi32> -> i32
+    %new = view.load %x[%b] : view<[%n]xi32> -> i32
+    view.store %new, %x[%a] : i32, view<[%n]xi32>
+    view.store %old, %x[%b] : i32, view<[%n]xi32>
+  }
+  %pos = view.load %m[5] : view<14xi32> -> i32
+  %p = scalar.addi %pos, %head : i32
+  view.store %p, %m[5] : i32, view<14xi32>
+  // Source positions drive mRoPE and may differ from KV positions.
+  // For a single span the source word follows its nine-word plan.
+  %source_before = view.load %m[13] : view<14xi32> -> i32
+  %source_after = scalar.addi %source_before, %head : i32
+  view.store %source_after, %m[13] : i32, view<14xi32>
+  view.store %tail, %m[3] : i32, view<14xi32>
+  view.store %tail, %m[4] : i32, view<14xi32>
+  kernel.return
+}
+command.def public @agnes_edge_tail() launch(%metadata: buffer, %tokens: buffer, %saved: buffer, %arena: buffer, %residual: buffer) {
+  kernel.launch @agnes_edge_tail_kernel[](%metadata, %tokens, %saved) : [](buffer, buffer, buffer)
+  command.return
+}
+
+kernel.def export("agnes_edge_restore_kernel") @agnes_edge_restore_kernel() {
+  %one = index.constant 1 : index
+  kernel.launch.config workgroups(%one, %one, %one) workgroup_size(%one, %one, %one) : index
+} launch(%metadata: buffer, %tokens: buffer, %saved: buffer) {
+  %o = index.constant 0 : offset
+  %m = buffer.view %metadata[%o] : buffer -> view<14xi32>
+  %length = buffer.view %saved[%o] : buffer -> view<1xi32>
+  %mask = scalar.constant 4095 : i32
+  %len = view.load %length[0] : view<1xi32> -> i32
+  %tail = scalar.andi %len, %mask : i32
+  %head = scalar.subi %len, %tail : i32
+  %val = scalar.assume %len [range(%len, 4097, 32768)] : i32
+  %n = index.cast %val : i32 to index
+  %safe = scalar.assume %tail [range(%tail, 1, 32)] : i32
+  %k = index.cast %safe : i32 to index
+  %x = buffer.view %tokens[%o] : buffer -> view<[%n]xi32>
+  %off = index.sub %n, %k : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  scf.for %i = [%c0 to %k step %c1] {
+    %a = index.assume %i [lt(%i, %n)] : index
+    %r = index.add %off, %i : index
+    %b = index.assume %r [lt(%r, %n)] : index
+    %old = view.load %x[%a] : view<[%n]xi32> -> i32
+    %new = view.load %x[%b] : view<[%n]xi32> -> i32
+    view.store %new, %x[%a] : i32, view<[%n]xi32>
+    view.store %old, %x[%b] : i32, view<[%n]xi32>
+  }
+  %pos = view.load %m[5] : view<14xi32> -> i32
+  %p = scalar.subi %pos, %head : i32
+  view.store %p, %m[5] : i32, view<14xi32>
+  // Source positions drive mRoPE and may differ from KV positions.
+  // For a single span the source word follows its nine-word plan.
+  %source_before = view.load %m[13] : view<14xi32> -> i32
+  %source_after = scalar.subi %source_before, %head : i32
+  view.store %source_after, %m[13] : i32, view<14xi32>
+  view.store %len, %m[3] : i32, view<14xi32>
+  view.store %len, %m[4] : i32, view<14xi32>
+  kernel.return
+}
+command.def public @agnes_edge_restore() launch(%metadata: buffer, %tokens: buffer, %saved: buffer, %arena: buffer, %residual: buffer) {
+  kernel.launch @agnes_edge_restore_kernel[](%metadata, %tokens, %saved) : [](buffer, buffer, buffer)
   command.return
 }
