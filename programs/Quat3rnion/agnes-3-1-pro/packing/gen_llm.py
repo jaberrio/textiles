@@ -133,16 +133,27 @@ def emit_w4_lin_prequant(lines, name_prefix: str, M: int, K: int, G: int, out_va
     lines.append("  }")
 
 
-def emit_bf16_lin(lines, key: str, M: int, K: int, x_var: str, out_var: str, rows_var: str, tag: str, grouped_gate: bool = False):
+def emit_bf16_lin(lines, key: str, M: int, K: int, x_var: str, out_var: str, rows_var: str, tag: str, grouped_gate: bool = False, tile_router: bool = False, shared_weight: str = ""):
     b_bytes = M * K * 2
     w = f"%{tag}_w"
     lines.append(f'  {w} = command.parameter %weights, "{key}" : view<{b_bytes}xi8>')
     if M % 64 == 0:
         m_t64 = M // 64
         lines.append("  scf.if %use_wmma {")
+        if tile_router:
+            assert (M, K) == (512, 2560)
+            lines.append("    scf.if %use_large_projection {")
+            # The indexer is finished. Its scratch holds the shared expert
+            # layout (1280 bytes plus 40 bytes per row, rounded to 16 rows).
+            lines.append(f"      kernel.launch @agnes_moe_inputs[%c_10, %T_pad](%c_2560, %T, %T_pad, %b_false, %b_true, {x_var}, %qsa_iqk, %w4_xql, %qsa_iq, %tmp_a, %w4_xqh, %w4_xsc, {shared_weight}, %gdn_a) : [index, index](index, index, index, i1, i1, buffer, buffer, buffer, buffer, buffer, buffer, buffer, view<5120xi8>, buffer)")
+            lines.append(f"      kernel.launch @agnes_route_tile_w[%c_10, %c_32](%c_512, %c_2560, {w}, %tmp_b) : [index, index](index, index, view<{b_bytes}xi8>, buffer)")
+            lines.append(f"      kernel.launch @agnes_bf16_router[%c_8, %T_t64](%c_512, %c_2560, %T, %tmp_a, %tmp_b, {out_var}) : [index, index](index, index, index, buffer, buffer, buffer)")
+            lines.append("    } else {")
         lines.append(
             f"    kernel.launch @agnes_bf16_wmma[%c_{m_t64}, %T_t64](%c_{M}, %c_{K}, {rows_var}, {x_var}, {w}, {out_var}) : [index, index](index, index, index, buffer, view<{b_bytes}xi8>, buffer)"
         )
+        if tile_router:
+            lines.append("    }")
         lines.append("  } else {")
         lines.append("    scf.if %use_t4 {")
         lines.append(
@@ -293,7 +304,7 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  %cv_aligned = index.cmp eq, %cv_rem, %c_0 : index")
         lines.append("  %cv_eligible = scalar.andi %single_span, %cv_aligned : i1")
         lines.append("  %local_conv = scalar.andi %use_large_projection, %cv_eligible : i1")
-        lines.append("  %regular_z = index.cmp ult, %T, %c_1024 : index")
+        lines.append("  %small_prefill = index.cmp ult, %T, %c_1024 : index")
     lines.append("  %use_moe_wmma = index.cmp uge, %T, %c_64 : index")
     lines.append("  %T_p3 = index.add %T, %c_3 : index")
     lines.append("  %T_t4 = index.div %T_p3, %c_4 : index")
@@ -503,7 +514,7 @@ def emit_target_body(lines, is_verify: bool):
                 # Bind both weights for both branches. For large prefill the W4
                 # inputs stay live through recurrence and Z is computed below.
                 assert all("command.parameter" in x for x in lines[z_start:z_start+2])
-                lines.insert(z_start+2, "  scf.if %regular_z {")
+                lines.insert(z_start+2, "  scf.if %small_prefill {")
                 lines.append("  }")
             emit_bf16_lin(lines, f"{wp}.gdn.a", 48, 2560, "%blk_in", "%gdn_a", "%T", f"{lp}_ga", grouped_gate=not is_verify)
             emit_bf16_lin(lines, f"{wp}.gdn.b", 48, 2560, "%blk_in", "%gdn_b", "%T", f"{lp}_gb", grouped_gate=not is_verify)
@@ -602,7 +613,12 @@ def emit_target_body(lines, is_verify: bool):
         else:
             lines.append("  kernel.launch @agnes_hc_inject[%T](%T, %hc_inj, %blk_out, %x4) : [index](index, buffer, buffer, buffer)")
             emit_mhc4_pre(lines, f"{wp}.mlp_hc", True, f"{lp}_mhc", is_verify_dyn=is_verify)
-        emit_bf16_lin(lines, f"{wp}.moe.gate", 512, 2560, "%blk_in", "%qsa_k", "%T", f"{lp}_mgate")
+        # The shared gate is evaluated alongside the routed input only for large
+        # prompts. The smaller paths keep their existing dot and precision.
+        gate_lines = []
+        emit_bf16_lin(gate_lines, f"{wp}.sh.gate", 1, 2560, "%blk_in", "%gdn_a", "%T", f"{lp}_shg")
+        lines.append(gate_lines[0])
+        emit_bf16_lin(lines, f"{wp}.moe.gate", 512, 2560, "%blk_in", "%qsa_k", "%T", f"{lp}_mgate", tile_router=not is_verify, shared_weight=f"%{lp}_shg_w")
         lines.append("  kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)")
 
         lines.append(f'  %{lp}_guc = command.parameter %weights, "{wp}.moe.gu.wq" : view<838860800xi8>')
@@ -614,16 +630,23 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  scf.if %use_moe_wmma {")
         if not is_verify:
             lines.append("    kernel.launch @agnes_route_sort_64[](%P, %ng_cap_64, %route_ids, %moe_groups, %moe_gc, %moe_rlist) : [](index, index, buffer, buffer, buffer, buffer)")
+            lines.append("    scf.if %small_prefill {")
             lines.append("    kernel.launch @agnes_wht128_quant_g256[%c_10, %T](%c_2560, %T, %T, %b_false, %b_false, %blk_in, %w4_xqh, %w4_xql, %w4_xsc) : [index, index](index, index, index, i1, i1, buffer, buffer, buffer, buffer)")
-            # Attention scratch is dead here. Use separate outputs because the
-            # shared expert still needs its own input quantization below.
+            lines.append("    }")
+            # Keep both input layouts live until their respective projections.
             lines.append(f"    kernel.launch @agnes_fused_gu64[%c_5, %ng_cap_64](%P, %c_1280, %c_10, %c_16, %T, %ng_cap_64, %moe_groups, %moe_gc, %moe_rlist, %w4_xqh, %w4_xsc, %{lp}_guc, %{lp}_gus, %moe_gu, %tmp_b, %tmp_a) : [index, index](index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<838860800xi8>, view<13107200xi8>, buffer, buffer, buffer)")
         else:
             lines.append("    kernel.launch @agnes_route_sort_16[](%P, %ng_cap, %route_ids, %moe_groups, %moe_gc, %moe_rlist) : [](index, index, buffer, buffer, buffer, buffer)")
             lines.append("    kernel.launch @agnes_wht128_quant_g256[%c_10, %T](%c_2560, %T, %T, %b_false, %b_false, %blk_in, %w4_xqh, %w4_xql, %w4_xsc) : [index, index](index, index, index, i1, i1, buffer, buffer, buffer, buffer)")
             lines.append(f"    kernel.launch @agnes_moe_w4_wmma16[%c_10, %ng_cap](%P, %c_1280, %c_10, %c_16, %T, %ng_cap, %b_false, %b_false, %moe_groups, %moe_gc, %moe_rlist, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_guc, %{lp}_gus, %moe_gu) : [index, index](index, index, index, index, index, index, i1, i1, buffer, buffer, buffer, buffer, buffer, buffer, view<838860800xi8>, view<13107200xi8>, buffer)")
+        if not is_verify:
+            lines.append("    scf.if %use_large_projection {")
+            lines.append(f"    kernel.launch @agnes_w4_wmma[%c_10, %T_t64](%c_1280, %c_10, %c_16, %T, %T_pad, %b_false, %qsa_iqk, %w4_xql, %qsa_iq, %{lp}_shguc, %{lp}_shgus, %tmp_c) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<1638400xi8>, view<25600xi8>, buffer)")
+            lines.append("    } else {")
         lines.append("    kernel.launch @agnes_wht128_quant_g256[%c_10, %T_pad](%c_2560, %T, %T_pad, %b_false, %b_true, %blk_in, %w4_xqh, %w4_xql, %w4_xsc) : [index, index](index, index, index, i1, i1, buffer, buffer, buffer, buffer)")
         lines.append(f"    kernel.launch @agnes_w4_wmma[%c_10, %T_t64](%c_1280, %c_10, %c_16, %T, %T_pad, %b_false, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_shguc, %{lp}_shgus, %tmp_c) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<1638400xi8>, view<25600xi8>, buffer)")
+        if not is_verify:
+            lines.append("    }")
         lines.append("  } else {")
         lines.append("    kernel.launch @agnes_wht128_quant_g256[%c_10, %T](%c_2560, %T, %T, %b_true, %b_false, %blk_in, %w4_xqh, %w4_xql, %w4_xsc) : [index, index](index, index, index, i1, i1, buffer, buffer, buffer, buffer)")
         if is_verify:
@@ -658,7 +681,11 @@ def emit_target_body(lines, is_verify: bool):
 
         lines.append("  kernel.launch @agnes_swiglu_640[%T](%T, %tmp_c, %tmp_d) : [index](index, buffer, buffer)")
         emit_fp8_lin(lines, f"{wp}.sh.dn", 2560, 640, "%tmp_d", "%tmp_a", "%T", "%use_wmma", "%T_t64", f"{lp}_shdn", is_verify_dyn=is_verify)
-        emit_bf16_lin(lines, f"{wp}.sh.gate", 1, 2560, "%blk_in", "%gdn_a", "%T", f"{lp}_shg")
+        if not is_verify:
+            lines.append("  scf.if %small_prefill {")
+        lines.extend(gate_lines[1:])
+        if not is_verify:
+            lines.append("  }")
         if not is_verify:
             if l == 0:
                 lines.append("  scf.if %use_moe_wmma {")
