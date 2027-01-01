@@ -54,6 +54,11 @@
       "license": "Apache-2.0"
     },
     {
+      "repository": "Dyluhn/Agnes-3.1-Pro-DFlash2",
+      "revision": "192efa07c2bf435f97929196131a57e446f7c0c6",
+      "license": "Apache-2.0"
+    },
+    {
       "repository": "Agnes-AI/Agnes-3.1-Pro",
       "revision": "dee00f89ec797912d6edc350e737b75887aa23d1",
       "license": "Qwen-Community-License-1.0"
