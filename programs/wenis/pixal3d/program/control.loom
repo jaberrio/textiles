@@ -57,6 +57,13 @@ func.def public @prepare_request_mesh(%state: buffer, %resolution: i64, %steps: 
   %fov_f = scalar.bitcast %fov_i32 : i32 to f32
   %f1000 = scalar.constant 1000.0 : f32
   %f_zero = scalar.constant 0.0 : f32
+  %f179 = scalar.constant 179.0 : f32
+  %fov_ge = scalar.cmpf oge, %fov_f, %f_zero : f32
+  %fov_lt = scalar.cmpf olt, %fov_f, %f179 : f32
+  %fov_ok = scalar.andi %fov_ge, %fov_lt : i1
+  %fov_ok32 = scalar.extui %fov_ok : i1 to i32
+  %fov_err = buffer.constant utf8("wenis/pixal3d requires fov_deg above 0 and below 179, or 0 for automatic") : buffer
+  func.call @require(%fov_ok32, %fov_err) : (i32, buffer)
   %has_fov = scalar.cmpf ogt, %fov_f, %f_zero : f32
   %fov_m_f = scalar.mulf %fov_f, %f1000 : f32
   %fov_m_raw = scalar.fptosi %fov_m_f : f32 to i64

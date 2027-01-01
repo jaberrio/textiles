@@ -24,6 +24,7 @@ command.decl @p3d_retain_shape_1024() launch(%w: buffer, %meta_buf: buffer)
 kernel.decl @p3d_proj_grid_sample(%grid_m: index) launch(%rows_cap: index, %grid_res: index, %img_res: index, %lr_s: index, %hr_s: index, %grid_m: index, %is_dense16: i1, %use_meta: i1, %meta_slot: index, %use_f1024: i1, %meta_buf: buffer, %cam_buf: buffer, %coords_i32: buffer, %dinov3_f32: buffer, %hr_f32: buffer, %proj_bf16: buffer)
 kernel.decl @dit_slat_norm_32(%grid_m: index) launch(%rows_cap: index, %grid_m: index, %meta_slot: index, %invert: i1, %meta_buf: buffer, %in_f32: buffer, %mean_f32: buffer, %std_f32: buffer, %out_f32: buffer)
 kernel.decl @t3d_meta_copy() launch(%src_slot: index, %dst_slot: index, %meta_buf: buffer)
+kernel.decl @t3d_overflow_clear() launch(%meta_buf: buffer)
 kernel.decl @t3d_pack_ovoxel_output(%grid_w: index) launch(%max_fine: index, %out_res: index, %coord_conv: index, %has_cam: i1, %grid_w: index, %meta_buf: buffer, %cam_buf: buffer, %fine_coords: buffer, %shape_feats7: buffer, %tex_feats6: buffer, %out_ovoxel: buffer)
 
 command.def public @generate_pixal3d_mesh()
@@ -124,6 +125,7 @@ command.def public @generate_pixal3d_mesh()
 
   command.launch @t3d_ss_decode[%yes, %c65536, %c0](%w_ss_dec, %z_ss, %ss_logits, %slat_coords, %meta_buf) : [i1, index, index](buffer, buffer, buffer, buffer, buffer)
   kernel.launch @t3d_meta_copy(%c0, %c5, %meta_buf) : (index, index, buffer)
+  kernel.launch @t3d_overflow_clear(%meta_buf) : (buffer)
 
   %sh_mean = command.parameter %w_meta, "shape_mean" : view<32xf32>
   %sh_std = command.parameter %w_meta, "shape_std" : view<32xf32>

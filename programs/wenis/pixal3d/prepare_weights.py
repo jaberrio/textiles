@@ -144,9 +144,54 @@ def _verify_safetensors_size(path: Path, size: int) -> None:
         )
 
 
+def _safetensors_problem(path: Path) -> str | None:
+    """Says why a file is not a complete safetensors file, or returns None."""
+    try:
+        _verify_safetensors_size(path, path.stat().st_size)
+    except (SystemExit, ValueError, AttributeError) as exc:
+        return str(exc) or f"Invalid safetensors file {path}"
+    return None
+
+
+def _source_record(dst: Path) -> Path:
+    return dst.with_name(dst.name + ".source.json")
+
+
+def _recorded_source(dst: Path) -> Dict[str, str] | None:
+    try:
+        return json.loads(_source_record(dst).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _can_reuse(dst: Path, source: Dict[str, str] | None) -> bool:
+    """Reuses a cached file only if it is complete and, when `source` is given, came from it."""
+    if not dst.exists() or dst.stat().st_size == 0:
+        return False
+    problem = _safetensors_problem(dst) if dst.suffix == ".safetensors" else None
+    if problem:
+        print(f"  [refresh] {problem}")
+        return False
+    if source is not None:
+        recorded = _recorded_source(dst)
+        if recorded != source:
+            print(f"  [refresh] {dst}: cached from {recorded or 'an unrecorded source'}, want {source}")
+            return False
+    return True
+
+
+def check_offline_source(dst: Path, source: Dict[str, str]) -> None:
+    recorded = _recorded_source(dst)
+    if recorded is None:
+        print(f"  [offline] {dst} has no source record; cannot confirm it is {source}")
+    elif recorded != source:
+        raise SystemExit(f"{dst} came from {recorded}, not {source}. Run again without --offline.")
+
+
 def download_url(url: str, dst: Path, token: str | None = None,
-                 expected_sha256: str | None = None, label: str = "") -> None:
-    if dst.exists() and dst.stat().st_size > 0:
+                 expected_sha256: str | None = None, label: str = "",
+                 source: Dict[str, str] | None = None) -> None:
+    if _can_reuse(dst, source):
         if expected_sha256:
             got = sha256_file(dst)
             if got != expected_sha256:
@@ -195,7 +240,10 @@ def download_url(url: str, dst: Path, token: str | None = None,
             )
         if dst.suffix == ".safetensors":
             _verify_safetensors_size(tmp, written)
+        _source_record(dst).unlink(missing_ok=True)
         tmp.replace(dst)
+        if source is not None:
+            _source_record(dst).write_text(json.dumps(source, indent=2) + "\n")
     except urllib.error.HTTPError as exc:
         tmp.unlink(missing_ok=True)
         if exc.code in (401, 403):
@@ -346,6 +394,7 @@ def verify_package_files(pkg_dir: Path) -> None:
         return
     card = json.loads(card_path.read_text())
     missing = []
+    broken = []
     for variant in card.get("variants", {}).values():
         for svc in variant.get("services", {}).values():
             for grp in svc.get("parameters", {}).values():
@@ -353,10 +402,16 @@ def verify_package_files(pkg_dir: Path) -> None:
                     p = pkg_dir / item["path"]
                     if not p.is_file() or p.stat().st_size == 0:
                         missing.append(item["path"])
+                    elif p.suffix == ".safetensors":
+                        problem = _safetensors_problem(p)
+                        if problem:
+                            broken.append(problem)
     if missing:
         raise SystemExit(
             "Package is incomplete; missing required weight files:\n  " + "\n  ".join(missing)
         )
+    if broken:
+        raise SystemExit("Package has damaged weight files:\n  " + "\n  ".join(broken))
 
 
 def main() -> int:
@@ -376,6 +431,9 @@ def main() -> int:
     proot.mkdir(parents=True, exist_ok=True)
     token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
 
+    dino_source = {"repository": args.dinov3_repo, "revision": args.dinov3_rev,
+                   "file": "model.safetensors"}
+
     if not args.offline:
         print(f"Downloading pinned upstream weights into {wroot} ...")
         for repo, rev, remote, rel in PINNED_HF_FILES:
@@ -385,7 +443,10 @@ def main() -> int:
                      expected_sha256=NAF_SHA256, label="valeoai/NAF:naf_release.pth")
         dino_url = f"https://huggingface.co/{args.dinov3_repo}/resolve/{args.dinov3_rev}/model.safetensors"
         download_url(dino_url, wroot / "dinov3/model.safetensors", token,
-                     label=f"{args.dinov3_repo}@{args.dinov3_rev[:10]}:model.safetensors")
+                     label=f"{args.dinov3_repo}@{args.dinov3_rev[:10]}:model.safetensors",
+                     source=dino_source)
+    else:
+        check_offline_source(wroot / "dinov3/model.safetensors", dino_source)
 
     print(f"Preparing channels-last helper parameters in {proot} ...")
     prepare_meta(wroot, proot, args.force)

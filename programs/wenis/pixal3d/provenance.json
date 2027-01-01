@@ -106,5 +106,5 @@
     }
   ],
   "loom_version": "0.3.0 (mesh v1)",
-  "tested_with": "halogen-flash-server 0.25.0 (mesh v1, 512 and 1024 watertight PBR GLB + raw escape hatch, gfx1151)"
+  "tested_with": "halogen-flash-server 0.27.0 (raw GLB at 512 and 1024, over-limit errors, fov_deg); 0.25.0 (mesh v1, 512 and 1024 watertight PBR GLB + raw escape hatch, gfx1151)"
 }
