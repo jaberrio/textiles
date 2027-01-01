@@ -90,5 +90,5 @@
     }
   ],
   "loom_version": "0.3.0 (mesh v2)",
-  "tested_with": "halogen-flash-server 0.26.0 dev (mesh v2, 1-8 view orbit4/orbit6/orbit8 + explicit cameras[], 512 and 1024 watertight PBR GLB + raw escape hatch, gfx1151)"
+  "tested_with": "halogen-flash-server 0.27.0 (raw GLB at 512 and 1024, over-limit errors); 0.26.0 dev (mesh v2, 1-8 view orbit4/orbit6/orbit8 + explicit cameras[], 512 and 1024 watertight PBR GLB + raw escape hatch, gfx1151)"
 }

@@ -15,11 +15,25 @@ kernel.def target(@t3d_wave32) @t3d_meta_copy() {
   kernel.return
 }
 
+// Clears the overflow slot, meta[16]. Launch it before the first @sparse_subdiv_scan2.
+kernel.def target(@t3d_wave32) @t3d_overflow_clear() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%meta_buf: buffer) {
+  %origin = index.constant 0 : offset
+  %mv = buffer.view %meta_buf[%origin] : buffer -> view<32xi32>
+  %z0 = scalar.constant 0 : i32
+  view.store %z0, %mv[16] : i32, view<32xi32>
+  kernel.return
+}
+
 // Pack final O-Voxel output buffer:
 //   byte 0..63: 16 x i32 header (magic=0x54334431, n_fine, out_res, max_fine, n_ss, n_slat, fov_bits, coord_conv, 0..0)
 //   byte 64 .. 64 + max_fine*12: fine_coords [max_fine, 3] i32 (first n_fine valid)
 //   byte 64 + max_fine*12 .. + max_fine*28: shape_feats7 [max_fine, 7] f32 (first n_fine valid)
 //   byte 64 + max_fine*40 .. + max_fine*24: tex_feats6 [max_fine, 6] f32 (first n_fine valid)
+//   n_fine > max_fine means that voxels were dropped, here or in the decoder (meta[16]). The mesh is
+//   incomplete and a reader must reject it.
 kernel.def target(@t3d_wave32) @t3d_pack_ovoxel_output(%grid_w: index) {
   %c1 = index.constant 1 : index
   %th = index.constant 256 : index
@@ -46,6 +60,16 @@ kernel.def target(@t3d_wave32) @t3d_pack_ovoxel_output(%grid_w: index) {
   %ok_nf = index.cmp ule, %n_fine_x, %mf : index
   %n_fine = scf.select %ok_nf, %n_fine_x, %mf : index
 
+  // Count for the header: above max_fine if this kernel or an earlier stage dropped voxels.
+  %z_ovf = scalar.constant 0 : i32
+  %ovf_i = view.load %mv[16] : view<32xi32> -> i32
+  %ovf_x = index.cast %ovf_i : i32 to index
+  %has_ovf = scalar.cmpi ne, %ovf_i, %z_ovf : i32
+  %mf_p1 = index.add %mf, %c1 : index
+  %ovf_gt = index.cmp ugt, %ovf_x, %mf : index
+  %ovf_n = scf.select %ovf_gt, %ovf_x, %mf_p1 : index
+  %n_header = scf.select %has_ovf, %ovf_n, %n_fine_x : index
+
   %wg = kernel.workgroup.id<x> : index
   %tid = kernel.workitem.id<x> : index
   %g0 = index.cmp eq, %wg, %c0 : index
@@ -54,7 +78,7 @@ kernel.def target(@t3d_wave32) @t3d_pack_ovoxel_output(%grid_w: index) {
   scf.if %is_first {
     %hv = buffer.view %out_ovoxel[%origin] : buffer -> view<16xi32>
     %magic = scalar.constant 1412645937 : i32
-    %nf_i = index.cast %n_fine : index to i32
+    %nf_i = index.cast %n_header : index to i32
     %res_i = index.cast %out_res : index to i32
     %mf_i = index.cast %mf : index to i32
     %cc_i = index.cast %coord_conv : index to i32

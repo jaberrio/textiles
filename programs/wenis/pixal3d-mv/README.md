@@ -31,6 +31,8 @@ HF_TOKEN=<your_hf_token> python3 "$HOME/models/pixal3d-mv-pkg/prepare_weights.py
 
 *(Accept the gated Meta DINOv3 license on Hugging Face for `facebook/dinov3-vitl16-pretrain-lvd1689m`, or pass `--dinov3-repo <mirror> --dinov3-rev <commit>`.)*
 
+The script records which DINOv3 repository and revision it downloaded. If you change either one, or if the cached file is incomplete or has no record, it downloads DINOv3 again (1.21 GB).
+
 ## Run on halogen
 
 Mount the prepared package directory as `HALOGEN_CHECKPOINT` (pass `--ipc=host` or set `HALOGEN_MESH_TMP_DIR` for large 1024 `raw=true` meshes >64 MiB):
@@ -96,6 +98,8 @@ Accepts either `multipart/form-data` (`images` repeated 1–8 times, or single `
 | `texture_size` | `1024` | Square PBR atlas resolution (`512`, `1024`, `2048`, `4096`) |
 | `remesh` | `true` | Narrow-band SDF watertight remesh before decimation |
 | `response_format` | `"glb"` | `"glb"` (binary `model/gltf-binary`, sets `X-Loom-Mesh-Views`) or `"b64_json"` |
+
+A mesh can hold at most 4,194,304 voxels at 512 and 16,777,216 at 1024. If an image needs more, or goes over a limit inside the decoder, the request fails instead of returning an incomplete mesh.
 
 ## Measured performance (AMD Strix Halo, `gfx1151`, ~115 W)
 
