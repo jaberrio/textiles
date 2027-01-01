@@ -271,6 +271,7 @@ def emit_target_body(lines, is_verify: bool):
     lines.append("  %ng_cap = index.add %c_512, %P_d16 : index")
     if not is_verify:
         lines.append("  %not_moe_wmma = index.cmp ult, %T, %c_64 : index")
+        lines.append("  %gu_rows = scf.select %use_moe_wmma, %T_t16, %T : index")
         lines.append("  %P_p63 = index.add %P, %c_63 : index")
         lines.append("  %P_d64 = index.div %P_p63, %c_64 : index")
         lines.append("  %ng_cap_64 = index.add %c_512, %P_d64 : index")
@@ -315,7 +316,7 @@ def emit_target_body(lines, is_verify: bool):
         ("w4_xqh", "%T_w4", 3200),
         ("w4_xql", "%T_w4", 3200),
         ("w4_xsc", "%T_w4", 200),
-        ("moe_gu", "%T", 51200),
+        ("moe_gu", "%T" if is_verify else "%gu_rows", 51200),
         ("moe_dn", "%T", 102400),
         ("moe_groups", "%ng_cap", 12),
         ("moe_rlist", "%P", 4),
@@ -514,7 +515,9 @@ def emit_target_body(lines, is_verify: bool):
         if not is_verify:
             lines.append("    kernel.launch @agnes_route_sort_64[](%P, %ng_cap_64, %route_ids, %moe_groups, %moe_gc, %moe_rlist) : [](index, index, buffer, buffer, buffer, buffer)")
             lines.append("    kernel.launch @agnes_wht128_quant_g256[%c_10, %T](%c_2560, %T, %T, %b_false, %b_false, %blk_in, %w4_xqh, %w4_xql, %w4_xsc) : [index, index](index, index, index, i1, i1, buffer, buffer, buffer, buffer)")
-            lines.append(f"    kernel.launch @agnes_moe_w4_wmma64[%c_10, %ng_cap_64](%P, %c_1280, %c_10, %c_16, %T, %ng_cap_64, %b_false, %b_false, %b_false, %moe_groups, %moe_gc, %moe_rlist, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_guc, %{lp}_gus, %moe_gu) : [index, index](index, index, index, index, index, index, i1, i1, i1, buffer, buffer, buffer, buffer, buffer, buffer, view<838860800xi8>, view<13107200xi8>, buffer)")
+            # Attention scratch is dead here. Use separate outputs because the
+            # shared expert still needs its own input quantization below.
+            lines.append(f"    kernel.launch @agnes_fused_gu64[%c_5, %ng_cap_64](%P, %c_1280, %c_10, %c_16, %T, %ng_cap_64, %moe_groups, %moe_gc, %moe_rlist, %w4_xqh, %w4_xsc, %{lp}_guc, %{lp}_gus, %moe_gu, %tmp_b, %tmp_a) : [index, index](index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<838860800xi8>, view<13107200xi8>, buffer, buffer, buffer)")
         else:
             lines.append("    kernel.launch @agnes_route_sort_16[](%P, %ng_cap, %route_ids, %moe_groups, %moe_gc, %moe_rlist) : [](index, index, buffer, buffer, buffer, buffer)")
             lines.append("    kernel.launch @agnes_wht128_quant_g256[%c_10, %T](%c_2560, %T, %T, %b_false, %b_false, %blk_in, %w4_xqh, %w4_xql, %w4_xsc) : [index, index](index, index, index, i1, i1, buffer, buffer, buffer, buffer)")
@@ -538,9 +541,10 @@ def emit_target_body(lines, is_verify: bool):
         lines.append("  }")
 
         lines.append("  scf.if %use_moe_wmma {")
-        lines.append("    kernel.launch @agnes_swiglu_wht128_quant_g128[%P](%P, %moe_gu, %w4_xqh, %w4_xql, %w4_xsc) : [index](index, buffer, buffer, buffer, buffer)")
+        if is_verify:
+            lines.append("    kernel.launch @agnes_swiglu_wht128_quant_g128[%P](%P, %moe_gu, %w4_xqh, %w4_xql, %w4_xsc) : [index](index, buffer, buffer, buffer, buffer)")
         if not is_verify:
-            lines.append(f"    kernel.launch @agnes_moe_w4_wmma64[%c_20, %ng_cap_64](%P, %c_2560, %c_5, %c_8, %P, %ng_cap_64, %b_true, %b_true, %b_false, %moe_groups, %moe_gc, %moe_rlist, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_dnc, %{lp}_dns, %moe_dn) : [index, index](index, index, index, index, index, index, i1, i1, i1, buffer, buffer, buffer, buffer, buffer, buffer, view<419430400xi8>, view<13107200xi8>, buffer)")
+            lines.append(f"    kernel.launch @agnes_moe_w4_wmma64[%c_10, %ng_cap_64](%P, %c_2560, %c_5, %c_8, %P, %ng_cap_64, %b_true, %b_true, %b_false, %moe_groups, %moe_gc, %moe_rlist, %moe_gu, %tmp_b, %tmp_a, %{lp}_dnc, %{lp}_dns, %moe_dn) : [index, index](index, index, index, index, index, index, i1, i1, i1, buffer, buffer, buffer, buffer, buffer, buffer, view<419430400xi8>, view<13107200xi8>, buffer)")
         else:
             lines.append(f"    kernel.launch @agnes_moe_w4_wmma16[%c_20, %ng_cap](%P, %c_2560, %c_5, %c_8, %P, %ng_cap, %b_true, %b_true, %moe_groups, %moe_gc, %moe_rlist, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_dnc, %{lp}_dns, %moe_dn) : [index, index](index, index, index, index, index, index, i1, i1, buffer, buffer, buffer, buffer, buffer, buffer, view<419430400xi8>, view<13107200xi8>, buffer)")
         lines.append("  } else {")
