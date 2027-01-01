@@ -619,7 +619,12 @@ def emit_target_body(lines, is_verify: bool):
         emit_bf16_lin(gate_lines, f"{wp}.sh.gate", 1, 2560, "%blk_in", "%gdn_a", "%T", f"{lp}_shg")
         lines.append(gate_lines[0])
         emit_bf16_lin(lines, f"{wp}.moe.gate", 512, 2560, "%blk_in", "%qsa_k", "%T", f"{lp}_mgate", tile_router=not is_verify, shared_weight=f"%{lp}_shg_w")
+        if not is_verify:
+            lines.append("  scf.if %use_large_projection {")
+            lines.append("  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)")
+            lines.append("  } else {")
         lines.append("  kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)")
+        if not is_verify: lines.append("  }")
 
         lines.append(f'  %{lp}_guc = command.parameter %weights, "{wp}.moe.gu.wq" : view<838860800xi8>')
         lines.append(f'  %{lp}_gus = command.parameter %weights, "{wp}.moe.gu.wsc" : view<13107200xi8>')

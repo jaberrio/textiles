@@ -2240,6 +2240,284 @@ kernel.def target(@agnes_w32) export("agnes_moe_router_topk10") @agnes_moe_route
   kernel.return
 }
 
+kernel.def target(@agnes_w32) export("agnes_moe_router_topk10_pf") @agnes_moe_router_topk10_pf(%T: index) {
+  %c1 = index.constant 1 : index
+  %th = index.constant 32 : index
+  kernel.launch.config workgroups(%T, %c1, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%T_a: index, %logits_b: buffer, %ids_b: buffer, %ws_b: buffer) {
+  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %o0 = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c10 = index.constant 10 : index
+  %t_raw = kernel.workgroup.id<x> : index
+  %t = index.assume %t_raw [lt(%t_raw, %T)] : index
+  %tid_r = kernel.workitem.id<x> : index
+  %tid = index.assume %tid_r [range(%tid_r, 0, 31)] : index
+  %lv = buffer.view %logits_b[%o0] : buffer -> view<[%T]x512xf32>
+  %iv = buffer.view %ids_b[%o0] : buffer -> view<[%T]x10xi32>
+  %wv = buffer.view %ws_b[%o0] : buffer -> view<[%T]x10xf32>
+
+  %cnt = index.constant 16 : index
+  %start = index.mul %tid, %cnt : index
+  %vlog = buffer.view %logits_b[%o0] : buffer -> view<[%T]x32x16xf32>
+  %part0 = index.constant 0 : index
+  %id0 = index.add %start, %part0 : index
+  %cid0 = index.cast %id0 : index to i32
+  %v0 = vector.load %vlog[%t, %tid, 0] : view<[%T]x32x16xf32> -> vector<4xf32>
+  %val0 = vector.extract %v0[%part0] : vector<4xf32> -> f32
+  %part1 = index.constant 1 : index
+  %id1 = index.add %start, %part1 : index
+  %cid1 = index.cast %id1 : index to i32
+  %val1 = vector.extract %v0[%part1] : vector<4xf32> -> f32
+  %part2 = index.constant 2 : index
+  %id2 = index.add %start, %part2 : index
+  %cid2 = index.cast %id2 : index to i32
+  %val2 = vector.extract %v0[%part2] : vector<4xf32> -> f32
+  %part3 = index.constant 3 : index
+  %id3 = index.add %start, %part3 : index
+  %cid3 = index.cast %id3 : index to i32
+  %val3 = vector.extract %v0[%part3] : vector<4xf32> -> f32
+  %part4 = index.constant 4 : index
+  %id4 = index.add %start, %part4 : index
+  %cid4 = index.cast %id4 : index to i32
+  %v1 = vector.load %vlog[%t, %tid, 4] : view<[%T]x32x16xf32> -> vector<4xf32>
+  %val4 = vector.extract %v1[%part0] : vector<4xf32> -> f32
+  %part5 = index.constant 5 : index
+  %id5 = index.add %start, %part5 : index
+  %cid5 = index.cast %id5 : index to i32
+  %val5 = vector.extract %v1[%part1] : vector<4xf32> -> f32
+  %part6 = index.constant 6 : index
+  %id6 = index.add %start, %part6 : index
+  %cid6 = index.cast %id6 : index to i32
+  %val6 = vector.extract %v1[%part2] : vector<4xf32> -> f32
+  %part7 = index.constant 7 : index
+  %id7 = index.add %start, %part7 : index
+  %cid7 = index.cast %id7 : index to i32
+  %val7 = vector.extract %v1[%part3] : vector<4xf32> -> f32
+  %part8 = index.constant 8 : index
+  %id8 = index.add %start, %part8 : index
+  %cid8 = index.cast %id8 : index to i32
+  %v2 = vector.load %vlog[%t, %tid, 8] : view<[%T]x32x16xf32> -> vector<4xf32>
+  %val8 = vector.extract %v2[%part0] : vector<4xf32> -> f32
+  %part9 = index.constant 9 : index
+  %id9 = index.add %start, %part9 : index
+  %cid9 = index.cast %id9 : index to i32
+  %val9 = vector.extract %v2[%part1] : vector<4xf32> -> f32
+  %part10 = index.constant 10 : index
+  %id10 = index.add %start, %part10 : index
+  %cid10 = index.cast %id10 : index to i32
+  %val10 = vector.extract %v2[%part2] : vector<4xf32> -> f32
+  %part11 = index.constant 11 : index
+  %id11 = index.add %start, %part11 : index
+  %cid11 = index.cast %id11 : index to i32
+  %val11 = vector.extract %v2[%part3] : vector<4xf32> -> f32
+  %part12 = index.constant 12 : index
+  %id12 = index.add %start, %part12 : index
+  %cid12 = index.cast %id12 : index to i32
+  %v3 = vector.load %vlog[%t, %tid, 12] : view<[%T]x32x16xf32> -> vector<4xf32>
+  %val12 = vector.extract %v3[%part0] : vector<4xf32> -> f32
+  %part13 = index.constant 13 : index
+  %id13 = index.add %start, %part13 : index
+  %cid13 = index.cast %id13 : index to i32
+  %val13 = vector.extract %v3[%part1] : vector<4xf32> -> f32
+  %part14 = index.constant 14 : index
+  %id14 = index.add %start, %part14 : index
+  %cid14 = index.cast %id14 : index to i32
+  %val14 = vector.extract %v3[%part2] : vector<4xf32> -> f32
+  %part15 = index.constant 15 : index
+  %id15 = index.add %start, %part15 : index
+  %cid15 = index.cast %id15 : index to i32
+  %val15 = vector.extract %v3[%part3] : vector<4xf32> -> f32
+  %mx_0 = scalar.maximumf %val0, %val1 : f32
+  %mx_1 = scalar.maximumf %val2, %val3 : f32
+  %mx_2 = scalar.maximumf %val4, %val5 : f32
+  %mx_3 = scalar.maximumf %val6, %val7 : f32
+  %mx_4 = scalar.maximumf %val8, %val9 : f32
+  %mx_5 = scalar.maximumf %val10, %val11 : f32
+  %mx_6 = scalar.maximumf %val12, %val13 : f32
+  %mx_7 = scalar.maximumf %val14, %val15 : f32
+  %mx_8 = scalar.maximumf %mx_0, %mx_1 : f32
+  %mx_9 = scalar.maximumf %mx_2, %mx_3 : f32
+  %mx_10 = scalar.maximumf %mx_4, %mx_5 : f32
+  %mx_11 = scalar.maximumf %mx_6, %mx_7 : f32
+  %mx_12 = scalar.maximumf %mx_8, %mx_9 : f32
+  %mx_13 = scalar.maximumf %mx_10, %mx_11 : f32
+  %mx_14 = scalar.maximumf %mx_12, %mx_13 : f32
+  %mx = kernel.subgroup.reduce<maximumf> %mx_14 : f32
+  %dv0 = scalar.subf %val0, %mx : f32
+  %ex0 = scalar.expf<afn> %dv0 : f32
+  %dv1 = scalar.subf %val1, %mx : f32
+  %ex1 = scalar.expf<afn> %dv1 : f32
+  %dv2 = scalar.subf %val2, %mx : f32
+  %ex2 = scalar.expf<afn> %dv2 : f32
+  %dv3 = scalar.subf %val3, %mx : f32
+  %ex3 = scalar.expf<afn> %dv3 : f32
+  %dv4 = scalar.subf %val4, %mx : f32
+  %ex4 = scalar.expf<afn> %dv4 : f32
+  %dv5 = scalar.subf %val5, %mx : f32
+  %ex5 = scalar.expf<afn> %dv5 : f32
+  %dv6 = scalar.subf %val6, %mx : f32
+  %ex6 = scalar.expf<afn> %dv6 : f32
+  %dv7 = scalar.subf %val7, %mx : f32
+  %ex7 = scalar.expf<afn> %dv7 : f32
+  %dv8 = scalar.subf %val8, %mx : f32
+  %ex8 = scalar.expf<afn> %dv8 : f32
+  %dv9 = scalar.subf %val9, %mx : f32
+  %ex9 = scalar.expf<afn> %dv9 : f32
+  %dv10 = scalar.subf %val10, %mx : f32
+  %ex10 = scalar.expf<afn> %dv10 : f32
+  %dv11 = scalar.subf %val11, %mx : f32
+  %ex11 = scalar.expf<afn> %dv11 : f32
+  %dv12 = scalar.subf %val12, %mx : f32
+  %ex12 = scalar.expf<afn> %dv12 : f32
+  %dv13 = scalar.subf %val13, %mx : f32
+  %ex13 = scalar.expf<afn> %dv13 : f32
+  %dv14 = scalar.subf %val14, %mx : f32
+  %ex14 = scalar.expf<afn> %dv14 : f32
+  %dv15 = scalar.subf %val15, %mx : f32
+  %ex15 = scalar.expf<afn> %dv15 : f32
+  %sm_0 = scalar.addf %ex0, %ex1 : f32
+  %sm_1 = scalar.addf %ex2, %ex3 : f32
+  %sm_2 = scalar.addf %ex4, %ex5 : f32
+  %sm_3 = scalar.addf %ex6, %ex7 : f32
+  %sm_4 = scalar.addf %ex8, %ex9 : f32
+  %sm_5 = scalar.addf %ex10, %ex11 : f32
+  %sm_6 = scalar.addf %ex12, %ex13 : f32
+  %sm_7 = scalar.addf %ex14, %ex15 : f32
+  %sm_8 = scalar.addf %sm_0, %sm_1 : f32
+  %sm_9 = scalar.addf %sm_2, %sm_3 : f32
+  %sm_10 = scalar.addf %sm_4, %sm_5 : f32
+  %sm_11 = scalar.addf %sm_6, %sm_7 : f32
+  %sm_12 = scalar.addf %sm_8, %sm_9 : f32
+  %sm_13 = scalar.addf %sm_10, %sm_11 : f32
+  %sm_14 = scalar.addf %sm_12, %sm_13 : f32
+  %sm = kernel.subgroup.reduce<addf> %sm_14 : f32
+  %q0 = scalar.divf<afn> %ex0, %sm : f32
+  %q1 = scalar.divf<afn> %ex1, %sm : f32
+  %q2 = scalar.divf<afn> %ex2, %sm : f32
+  %q3 = scalar.divf<afn> %ex3, %sm : f32
+  %q4 = scalar.divf<afn> %ex4, %sm : f32
+  %q5 = scalar.divf<afn> %ex5, %sm : f32
+  %q6 = scalar.divf<afn> %ex6, %sm : f32
+  %q7 = scalar.divf<afn> %ex7, %sm : f32
+  %q8 = scalar.divf<afn> %ex8, %sm : f32
+  %q9 = scalar.divf<afn> %ex9, %sm : f32
+  %q10 = scalar.divf<afn> %ex10, %sm : f32
+  %q11 = scalar.divf<afn> %ex11, %sm : f32
+  %q12 = scalar.divf<afn> %ex12, %sm : f32
+  %q13 = scalar.divf<afn> %ex13, %sm : f32
+  %q14 = scalar.divf<afn> %ex14, %sm : f32
+  %q15 = scalar.divf<afn> %ex15, %sm : f32
+  %neg1 = scalar.constant -1.0 : f32
+  %big_id = scalar.constant 512 : i32
+  %zf = scalar.constant 0.0 : f32
+  %end0, %end1, %end2, %end3, %end4, %end5, %end6, %end7, %end8, %end9, %end10, %end11, %end12, %end13, %end14, %end15, %sum_k, %mine, %my_id = scf.for %k = [%c0 to %c10 step %c1](%p0 = %q0 : f32, %p1 = %q1 : f32, %p2 = %q2 : f32, %p3 = %q3 : f32, %p4 = %q4 : f32, %p5 = %q5 : f32, %p6 = %q6 : f32, %p7 = %q7 : f32, %p8 = %q8 : f32, %p9 = %q9 : f32, %p10 = %q10 : f32, %p11 = %q11 : f32, %p12 = %q12 : f32, %p13 = %q13 : f32, %p14 = %q14 : f32, %p15 = %q15 : f32, %acc = %zf : f32, %pw = %zf : f32, %pi = %big_id : i32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, i32) unroll {
+    %bv_0 = scalar.maximumf %p0, %p1 : f32
+    %bv_1 = scalar.maximumf %p2, %p3 : f32
+    %bv_2 = scalar.maximumf %p4, %p5 : f32
+    %bv_3 = scalar.maximumf %p6, %p7 : f32
+    %bv_4 = scalar.maximumf %p8, %p9 : f32
+    %bv_5 = scalar.maximumf %p10, %p11 : f32
+    %bv_6 = scalar.maximumf %p12, %p13 : f32
+    %bv_7 = scalar.maximumf %p14, %p15 : f32
+    %bv_8 = scalar.maximumf %bv_0, %bv_1 : f32
+    %bv_9 = scalar.maximumf %bv_2, %bv_3 : f32
+    %bv_10 = scalar.maximumf %bv_4, %bv_5 : f32
+    %bv_11 = scalar.maximumf %bv_6, %bv_7 : f32
+    %bv_12 = scalar.maximumf %bv_8, %bv_9 : f32
+    %bv_13 = scalar.maximumf %bv_10, %bv_11 : f32
+    %bv_14 = scalar.maximumf %bv_12, %bv_13 : f32
+    %bv = kernel.subgroup.reduce<maximumf> %bv_14 : f32
+    %is15 = scalar.cmpf oeq, %p15, %bv : f32
+    %cand15 = scf.select %is15, %cid15, %big_id : i32
+    %is14 = scalar.cmpf oeq, %p14, %bv : f32
+    %cand14 = scf.select %is14, %cid14, %cand15 : i32
+    %is13 = scalar.cmpf oeq, %p13, %bv : f32
+    %cand13 = scf.select %is13, %cid13, %cand14 : i32
+    %is12 = scalar.cmpf oeq, %p12, %bv : f32
+    %cand12 = scf.select %is12, %cid12, %cand13 : i32
+    %is11 = scalar.cmpf oeq, %p11, %bv : f32
+    %cand11 = scf.select %is11, %cid11, %cand12 : i32
+    %is10 = scalar.cmpf oeq, %p10, %bv : f32
+    %cand10 = scf.select %is10, %cid10, %cand11 : i32
+    %is9 = scalar.cmpf oeq, %p9, %bv : f32
+    %cand9 = scf.select %is9, %cid9, %cand10 : i32
+    %is8 = scalar.cmpf oeq, %p8, %bv : f32
+    %cand8 = scf.select %is8, %cid8, %cand9 : i32
+    %is7 = scalar.cmpf oeq, %p7, %bv : f32
+    %cand7 = scf.select %is7, %cid7, %cand8 : i32
+    %is6 = scalar.cmpf oeq, %p6, %bv : f32
+    %cand6 = scf.select %is6, %cid6, %cand7 : i32
+    %is5 = scalar.cmpf oeq, %p5, %bv : f32
+    %cand5 = scf.select %is5, %cid5, %cand6 : i32
+    %is4 = scalar.cmpf oeq, %p4, %bv : f32
+    %cand4 = scf.select %is4, %cid4, %cand5 : i32
+    %is3 = scalar.cmpf oeq, %p3, %bv : f32
+    %cand3 = scf.select %is3, %cid3, %cand4 : i32
+    %is2 = scalar.cmpf oeq, %p2, %bv : f32
+    %cand2 = scf.select %is2, %cid2, %cand3 : i32
+    %is1 = scalar.cmpf oeq, %p1, %bv : f32
+    %cand1 = scf.select %is1, %cid1, %cand2 : i32
+    %is0 = scalar.cmpf oeq, %p0, %bv : f32
+    %cand0 = scf.select %is0, %cid0, %cand1 : i32
+    %win = kernel.subgroup.reduce<minui> %cand0 : i32
+    %hit0 = scalar.cmpi eq, %cid0, %win : i32
+    %new0 = scf.select %hit0, %neg1, %p0 : f32
+    %hit1 = scalar.cmpi eq, %cid1, %win : i32
+    %new1 = scf.select %hit1, %neg1, %p1 : f32
+    %hit2 = scalar.cmpi eq, %cid2, %win : i32
+    %new2 = scf.select %hit2, %neg1, %p2 : f32
+    %hit3 = scalar.cmpi eq, %cid3, %win : i32
+    %new3 = scf.select %hit3, %neg1, %p3 : f32
+    %hit4 = scalar.cmpi eq, %cid4, %win : i32
+    %new4 = scf.select %hit4, %neg1, %p4 : f32
+    %hit5 = scalar.cmpi eq, %cid5, %win : i32
+    %new5 = scf.select %hit5, %neg1, %p5 : f32
+    %hit6 = scalar.cmpi eq, %cid6, %win : i32
+    %new6 = scf.select %hit6, %neg1, %p6 : f32
+    %hit7 = scalar.cmpi eq, %cid7, %win : i32
+    %new7 = scf.select %hit7, %neg1, %p7 : f32
+    %hit8 = scalar.cmpi eq, %cid8, %win : i32
+    %new8 = scf.select %hit8, %neg1, %p8 : f32
+    %hit9 = scalar.cmpi eq, %cid9, %win : i32
+    %new9 = scf.select %hit9, %neg1, %p9 : f32
+    %hit10 = scalar.cmpi eq, %cid10, %win : i32
+    %new10 = scf.select %hit10, %neg1, %p10 : f32
+    %hit11 = scalar.cmpi eq, %cid11, %win : i32
+    %new11 = scf.select %hit11, %neg1, %p11 : f32
+    %hit12 = scalar.cmpi eq, %cid12, %win : i32
+    %new12 = scf.select %hit12, %neg1, %p12 : f32
+    %hit13 = scalar.cmpi eq, %cid13, %win : i32
+    %new13 = scf.select %hit13, %neg1, %p13 : f32
+    %hit14 = scalar.cmpi eq, %cid14, %win : i32
+    %new14 = scf.select %hit14, %neg1, %p14 : f32
+    %hit15 = scalar.cmpi eq, %cid15, %win : i32
+    %new15 = scf.select %hit15, %neg1, %p15 : f32
+    %own = index.cmp eq, %tid, %k : index
+    // Match the workgroup router on unordered rows. The reduction's
+    // sentinel is outside the expert table and must never reach sorting.
+    %no_win = scalar.cmpi eq, %win, %big_id : i32
+    %id_zero = scalar.constant 0 : i32
+    %valid_id = scf.select %no_win, %id_zero, %win : i32
+    %bv_fin = scf.select %no_win, %zf, %bv : f32
+    %pnext = scf.select %own, %bv_fin, %pw : f32
+    %inext = scf.select %own, %valid_id, %pi : i32
+    %acc_n = scalar.addf %acc, %bv_fin : f32
+    scf.yield %new0, %new1, %new2, %new3, %new4, %new5, %new6, %new7, %new8, %new9, %new10, %new11, %new12, %new13, %new14, %new15, %acc_n, %pnext, %inext : f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, i32
+  }
+  %active = index.cmp ult, %tid, %c10 : index
+  scf.if %active {
+    %pos = index.assume %tid [range(%tid, 0, 9)] : index
+    %has_sum = scalar.cmpf ogt, %sum_k, %zf : f32
+    %wn_raw = scalar.divf<afn> %mine, %sum_k : f32
+    %wn = scf.select %has_sum, %wn_raw, %zf : f32
+    view.store %my_id, %iv[%t, %pos] : i32, view<[%T]x10xi32>
+    view.store %wn, %wv[%t, %pos] : f32, view<[%T]x10xf32>
+  }
+  kernel.return
+}
+
 // ---- 10B. SwiGLU-640: out[n, d] = silu(gu[n, d]) * gu[n, d + 640] ----
 kernel.def target(@agnes_w32) export("agnes_swiglu_640") @agnes_swiglu_640(%N: index) {
   %c5 = index.constant 5 : index
@@ -21807,7 +22085,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l0_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l0_guc = command.parameter %weights, "l0.moe.gu.wq" : view<838860800xi8>
   %l0_gus = command.parameter %weights, "l0.moe.gu.wsc" : view<13107200xi8>
   %l0_dnc = command.parameter %weights, "l0.moe.dn.wq" : view<419430400xi8>
@@ -22065,7 +22347,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l1_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l1_guc = command.parameter %weights, "l1.moe.gu.wq" : view<838860800xi8>
   %l1_gus = command.parameter %weights, "l1.moe.gu.wsc" : view<13107200xi8>
   %l1_dnc = command.parameter %weights, "l1.moe.dn.wq" : view<419430400xi8>
@@ -22296,7 +22582,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l2_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l2_guc = command.parameter %weights, "l2.moe.gu.wq" : view<838860800xi8>
   %l2_gus = command.parameter %weights, "l2.moe.gu.wsc" : view<13107200xi8>
   %l2_dnc = command.parameter %weights, "l2.moe.dn.wq" : view<419430400xi8>
@@ -22542,7 +22832,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l3_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l3_guc = command.parameter %weights, "l3.moe.gu.wq" : view<838860800xi8>
   %l3_gus = command.parameter %weights, "l3.moe.gu.wsc" : view<13107200xi8>
   %l3_dnc = command.parameter %weights, "l3.moe.dn.wq" : view<419430400xi8>
@@ -22773,7 +23067,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l4_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l4_guc = command.parameter %weights, "l4.moe.gu.wq" : view<838860800xi8>
   %l4_gus = command.parameter %weights, "l4.moe.gu.wsc" : view<13107200xi8>
   %l4_dnc = command.parameter %weights, "l4.moe.dn.wq" : view<419430400xi8>
@@ -23004,7 +23302,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l5_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l5_guc = command.parameter %weights, "l5.moe.gu.wq" : view<838860800xi8>
   %l5_gus = command.parameter %weights, "l5.moe.gu.wsc" : view<13107200xi8>
   %l5_dnc = command.parameter %weights, "l5.moe.dn.wq" : view<419430400xi8>
@@ -23236,7 +23538,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l6_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l6_guc = command.parameter %weights, "l6.moe.gu.wq" : view<838860800xi8>
   %l6_gus = command.parameter %weights, "l6.moe.gu.wsc" : view<13107200xi8>
   %l6_dnc = command.parameter %weights, "l6.moe.dn.wq" : view<419430400xi8>
@@ -23482,7 +23788,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l7_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l7_guc = command.parameter %weights, "l7.moe.gu.wq" : view<838860800xi8>
   %l7_gus = command.parameter %weights, "l7.moe.gu.wsc" : view<13107200xi8>
   %l7_dnc = command.parameter %weights, "l7.moe.dn.wq" : view<419430400xi8>
@@ -23713,7 +24023,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l8_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l8_guc = command.parameter %weights, "l8.moe.gu.wq" : view<838860800xi8>
   %l8_gus = command.parameter %weights, "l8.moe.gu.wsc" : view<13107200xi8>
   %l8_dnc = command.parameter %weights, "l8.moe.dn.wq" : view<419430400xi8>
@@ -23944,7 +24258,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l9_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l9_guc = command.parameter %weights, "l9.moe.gu.wq" : view<838860800xi8>
   %l9_gus = command.parameter %weights, "l9.moe.gu.wsc" : view<13107200xi8>
   %l9_dnc = command.parameter %weights, "l9.moe.dn.wq" : view<419430400xi8>
@@ -24175,7 +24493,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l10_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l10_guc = command.parameter %weights, "l10.moe.gu.wq" : view<838860800xi8>
   %l10_gus = command.parameter %weights, "l10.moe.gu.wsc" : view<13107200xi8>
   %l10_dnc = command.parameter %weights, "l10.moe.dn.wq" : view<419430400xi8>
@@ -24421,7 +24743,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l11_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l11_guc = command.parameter %weights, "l11.moe.gu.wq" : view<838860800xi8>
   %l11_gus = command.parameter %weights, "l11.moe.gu.wsc" : view<13107200xi8>
   %l11_dnc = command.parameter %weights, "l11.moe.dn.wq" : view<419430400xi8>
@@ -24652,7 +24978,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l12_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l12_guc = command.parameter %weights, "l12.moe.gu.wq" : view<838860800xi8>
   %l12_gus = command.parameter %weights, "l12.moe.gu.wsc" : view<13107200xi8>
   %l12_dnc = command.parameter %weights, "l12.moe.dn.wq" : view<419430400xi8>
@@ -24883,7 +25213,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l13_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l13_guc = command.parameter %weights, "l13.moe.gu.wq" : view<838860800xi8>
   %l13_gus = command.parameter %weights, "l13.moe.gu.wsc" : view<13107200xi8>
   %l13_dnc = command.parameter %weights, "l13.moe.dn.wq" : view<419430400xi8>
@@ -25114,7 +25448,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l14_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l14_guc = command.parameter %weights, "l14.moe.gu.wq" : view<838860800xi8>
   %l14_gus = command.parameter %weights, "l14.moe.gu.wsc" : view<13107200xi8>
   %l14_dnc = command.parameter %weights, "l14.moe.dn.wq" : view<419430400xi8>
@@ -25360,7 +25698,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l15_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l15_guc = command.parameter %weights, "l15.moe.gu.wq" : view<838860800xi8>
   %l15_gus = command.parameter %weights, "l15.moe.gu.wsc" : view<13107200xi8>
   %l15_dnc = command.parameter %weights, "l15.moe.dn.wq" : view<419430400xi8>
@@ -25592,7 +25934,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l16_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l16_guc = command.parameter %weights, "l16.moe.gu.wq" : view<838860800xi8>
   %l16_gus = command.parameter %weights, "l16.moe.gu.wsc" : view<13107200xi8>
   %l16_dnc = command.parameter %weights, "l16.moe.dn.wq" : view<419430400xi8>
@@ -25823,7 +26169,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l17_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l17_guc = command.parameter %weights, "l17.moe.gu.wq" : view<838860800xi8>
   %l17_gus = command.parameter %weights, "l17.moe.gu.wsc" : view<13107200xi8>
   %l17_dnc = command.parameter %weights, "l17.moe.dn.wq" : view<419430400xi8>
@@ -26054,7 +26404,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l18_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l18_guc = command.parameter %weights, "l18.moe.gu.wq" : view<838860800xi8>
   %l18_gus = command.parameter %weights, "l18.moe.gu.wsc" : view<13107200xi8>
   %l18_dnc = command.parameter %weights, "l18.moe.dn.wq" : view<419430400xi8>
@@ -26300,7 +26654,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l19_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l19_guc = command.parameter %weights, "l19.moe.gu.wq" : view<838860800xi8>
   %l19_gus = command.parameter %weights, "l19.moe.gu.wsc" : view<13107200xi8>
   %l19_dnc = command.parameter %weights, "l19.moe.dn.wq" : view<419430400xi8>
@@ -26531,7 +26889,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l20_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l20_guc = command.parameter %weights, "l20.moe.gu.wq" : view<838860800xi8>
   %l20_gus = command.parameter %weights, "l20.moe.gu.wsc" : view<13107200xi8>
   %l20_dnc = command.parameter %weights, "l20.moe.dn.wq" : view<419430400xi8>
@@ -26762,7 +27124,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l21_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l21_guc = command.parameter %weights, "l21.moe.gu.wq" : view<838860800xi8>
   %l21_gus = command.parameter %weights, "l21.moe.gu.wsc" : view<13107200xi8>
   %l21_dnc = command.parameter %weights, "l21.moe.dn.wq" : view<419430400xi8>
@@ -26993,7 +27359,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l22_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l22_guc = command.parameter %weights, "l22.moe.gu.wq" : view<838860800xi8>
   %l22_gus = command.parameter %weights, "l22.moe.gu.wsc" : view<13107200xi8>
   %l22_dnc = command.parameter %weights, "l22.moe.dn.wq" : view<419430400xi8>
@@ -27239,7 +27609,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l23_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l23_guc = command.parameter %weights, "l23.moe.gu.wq" : view<838860800xi8>
   %l23_gus = command.parameter %weights, "l23.moe.gu.wsc" : view<13107200xi8>
   %l23_dnc = command.parameter %weights, "l23.moe.dn.wq" : view<419430400xi8>
@@ -27470,7 +27844,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l24_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l24_guc = command.parameter %weights, "l20.moe.gu.wq" : view<838860800xi8>
   %l24_gus = command.parameter %weights, "l20.moe.gu.wsc" : view<13107200xi8>
   %l24_dnc = command.parameter %weights, "l20.moe.dn.wq" : view<419430400xi8>
@@ -27701,7 +28079,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l25_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l25_guc = command.parameter %weights, "l21.moe.gu.wq" : view<838860800xi8>
   %l25_gus = command.parameter %weights, "l21.moe.gu.wsc" : view<13107200xi8>
   %l25_dnc = command.parameter %weights, "l21.moe.dn.wq" : view<419430400xi8>
@@ -27932,7 +28314,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l26_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l26_guc = command.parameter %weights, "l22.moe.gu.wq" : view<838860800xi8>
   %l26_gus = command.parameter %weights, "l22.moe.gu.wsc" : view<13107200xi8>
   %l26_dnc = command.parameter %weights, "l22.moe.dn.wq" : view<419430400xi8>
@@ -28178,7 +28564,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l27_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l27_guc = command.parameter %weights, "l23.moe.gu.wq" : view<838860800xi8>
   %l27_gus = command.parameter %weights, "l23.moe.gu.wsc" : view<13107200xi8>
   %l27_dnc = command.parameter %weights, "l23.moe.dn.wq" : view<419430400xi8>
@@ -28409,7 +28799,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l28_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l28_guc = command.parameter %weights, "l20.moe.gu.wq" : view<838860800xi8>
   %l28_gus = command.parameter %weights, "l20.moe.gu.wsc" : view<13107200xi8>
   %l28_dnc = command.parameter %weights, "l20.moe.dn.wq" : view<419430400xi8>
@@ -28640,7 +29034,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l29_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l29_guc = command.parameter %weights, "l21.moe.gu.wq" : view<838860800xi8>
   %l29_gus = command.parameter %weights, "l21.moe.gu.wsc" : view<13107200xi8>
   %l29_dnc = command.parameter %weights, "l21.moe.dn.wq" : view<419430400xi8>
@@ -28871,7 +29269,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l30_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l30_guc = command.parameter %weights, "l22.moe.gu.wq" : view<838860800xi8>
   %l30_gus = command.parameter %weights, "l22.moe.gu.wsc" : view<13107200xi8>
   %l30_dnc = command.parameter %weights, "l22.moe.dn.wq" : view<419430400xi8>
@@ -29117,7 +29519,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l31_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l31_guc = command.parameter %weights, "l23.moe.gu.wq" : view<838860800xi8>
   %l31_gus = command.parameter %weights, "l23.moe.gu.wsc" : view<13107200xi8>
   %l31_dnc = command.parameter %weights, "l23.moe.dn.wq" : view<419430400xi8>
@@ -29348,7 +29754,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l32_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l32_guc = command.parameter %weights, "l32.moe.gu.wq" : view<838860800xi8>
   %l32_gus = command.parameter %weights, "l32.moe.gu.wsc" : view<13107200xi8>
   %l32_dnc = command.parameter %weights, "l32.moe.dn.wq" : view<419430400xi8>
@@ -29579,7 +29989,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l33_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l33_guc = command.parameter %weights, "l33.moe.gu.wq" : view<838860800xi8>
   %l33_gus = command.parameter %weights, "l33.moe.gu.wsc" : view<13107200xi8>
   %l33_dnc = command.parameter %weights, "l33.moe.dn.wq" : view<419430400xi8>
@@ -29811,7 +30225,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l34_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l34_guc = command.parameter %weights, "l34.moe.gu.wq" : view<838860800xi8>
   %l34_gus = command.parameter %weights, "l34.moe.gu.wsc" : view<13107200xi8>
   %l34_dnc = command.parameter %weights, "l34.moe.dn.wq" : view<419430400xi8>
@@ -30057,7 +30475,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l35_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l35_guc = command.parameter %weights, "l35.moe.gu.wq" : view<838860800xi8>
   %l35_gus = command.parameter %weights, "l35.moe.gu.wsc" : view<13107200xi8>
   %l35_dnc = command.parameter %weights, "l35.moe.dn.wq" : view<419430400xi8>
@@ -30288,7 +30710,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l36_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l36_guc = command.parameter %weights, "l36.moe.gu.wq" : view<838860800xi8>
   %l36_gus = command.parameter %weights, "l36.moe.gu.wsc" : view<13107200xi8>
   %l36_dnc = command.parameter %weights, "l36.moe.dn.wq" : view<419430400xi8>
@@ -30519,7 +30945,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l37_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l37_guc = command.parameter %weights, "l37.moe.gu.wq" : view<838860800xi8>
   %l37_gus = command.parameter %weights, "l37.moe.gu.wsc" : view<13107200xi8>
   %l37_dnc = command.parameter %weights, "l37.moe.dn.wq" : view<419430400xi8>
@@ -30750,7 +31180,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l38_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l38_guc = command.parameter %weights, "l38.moe.gu.wq" : view<838860800xi8>
   %l38_gus = command.parameter %weights, "l38.moe.gu.wsc" : view<13107200xi8>
   %l38_dnc = command.parameter %weights, "l38.moe.dn.wq" : view<419430400xi8>
@@ -30996,7 +31430,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l39_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l39_guc = command.parameter %weights, "l39.moe.gu.wq" : view<838860800xi8>
   %l39_gus = command.parameter %weights, "l39.moe.gu.wsc" : view<13107200xi8>
   %l39_dnc = command.parameter %weights, "l39.moe.dn.wq" : view<419430400xi8>
@@ -31227,7 +31665,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l40_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l40_guc = command.parameter %weights, "l40.moe.gu.wq" : view<838860800xi8>
   %l40_gus = command.parameter %weights, "l40.moe.gu.wsc" : view<13107200xi8>
   %l40_dnc = command.parameter %weights, "l40.moe.dn.wq" : view<419430400xi8>
@@ -31458,7 +31900,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l41_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l41_guc = command.parameter %weights, "l41.moe.gu.wq" : view<838860800xi8>
   %l41_gus = command.parameter %weights, "l41.moe.gu.wsc" : view<13107200xi8>
   %l41_dnc = command.parameter %weights, "l41.moe.dn.wq" : view<419430400xi8>
@@ -31689,7 +32135,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l42_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l42_guc = command.parameter %weights, "l42.moe.gu.wq" : view<838860800xi8>
   %l42_gus = command.parameter %weights, "l42.moe.gu.wsc" : view<13107200xi8>
   %l42_dnc = command.parameter %weights, "l42.moe.dn.wq" : view<419430400xi8>
@@ -31935,7 +32385,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l43_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l43_guc = command.parameter %weights, "l43.moe.gu.wq" : view<838860800xi8>
   %l43_gus = command.parameter %weights, "l43.moe.gu.wsc" : view<13107200xi8>
   %l43_dnc = command.parameter %weights, "l43.moe.dn.wq" : view<419430400xi8>
@@ -32167,7 +32621,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l44_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l44_guc = command.parameter %weights, "l44.moe.gu.wq" : view<838860800xi8>
   %l44_gus = command.parameter %weights, "l44.moe.gu.wsc" : view<13107200xi8>
   %l44_dnc = command.parameter %weights, "l44.moe.dn.wq" : view<419430400xi8>
@@ -32398,7 +32856,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l45_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l45_guc = command.parameter %weights, "l45.moe.gu.wq" : view<838860800xi8>
   %l45_gus = command.parameter %weights, "l45.moe.gu.wsc" : view<13107200xi8>
   %l45_dnc = command.parameter %weights, "l45.moe.dn.wq" : view<419430400xi8>
@@ -32629,7 +33091,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l46_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l46_guc = command.parameter %weights, "l46.moe.gu.wq" : view<838860800xi8>
   %l46_gus = command.parameter %weights, "l46.moe.gu.wsc" : view<13107200xi8>
   %l46_dnc = command.parameter %weights, "l46.moe.dn.wq" : view<419430400xi8>
@@ -32875,7 +33341,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l47_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l47_guc = command.parameter %weights, "l47.moe.gu.wq" : view<838860800xi8>
   %l47_gus = command.parameter %weights, "l47.moe.gu.wsc" : view<13107200xi8>
   %l47_dnc = command.parameter %weights, "l47.moe.dn.wq" : view<419430400xi8>
@@ -33106,7 +33576,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l48_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l48_guc = command.parameter %weights, "l48.moe.gu.wq" : view<838860800xi8>
   %l48_gus = command.parameter %weights, "l48.moe.gu.wsc" : view<13107200xi8>
   %l48_dnc = command.parameter %weights, "l48.moe.dn.wq" : view<419430400xi8>
@@ -33337,7 +33811,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l49_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l49_guc = command.parameter %weights, "l49.moe.gu.wq" : view<838860800xi8>
   %l49_gus = command.parameter %weights, "l49.moe.gu.wsc" : view<13107200xi8>
   %l49_dnc = command.parameter %weights, "l49.moe.dn.wq" : view<419430400xi8>
@@ -33568,7 +34046,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l50_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l50_guc = command.parameter %weights, "l50.moe.gu.wq" : view<838860800xi8>
   %l50_gus = command.parameter %weights, "l50.moe.gu.wsc" : view<13107200xi8>
   %l50_dnc = command.parameter %weights, "l50.moe.dn.wq" : view<419430400xi8>
@@ -33814,7 +34296,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l51_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l51_guc = command.parameter %weights, "l51.moe.gu.wq" : view<838860800xi8>
   %l51_gus = command.parameter %weights, "l51.moe.gu.wsc" : view<13107200xi8>
   %l51_dnc = command.parameter %weights, "l51.moe.dn.wq" : view<419430400xi8>
@@ -34045,7 +34531,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l52_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l52_guc = command.parameter %weights, "l52.moe.gu.wq" : view<838860800xi8>
   %l52_gus = command.parameter %weights, "l52.moe.gu.wsc" : view<13107200xi8>
   %l52_dnc = command.parameter %weights, "l52.moe.dn.wq" : view<419430400xi8>
@@ -34276,7 +34766,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l53_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l53_guc = command.parameter %weights, "l53.moe.gu.wq" : view<838860800xi8>
   %l53_gus = command.parameter %weights, "l53.moe.gu.wsc" : view<13107200xi8>
   %l53_dnc = command.parameter %weights, "l53.moe.dn.wq" : view<419430400xi8>
@@ -34508,7 +35002,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l54_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l54_guc = command.parameter %weights, "l54.moe.gu.wq" : view<838860800xi8>
   %l54_gus = command.parameter %weights, "l54.moe.gu.wsc" : view<13107200xi8>
   %l54_dnc = command.parameter %weights, "l54.moe.dn.wq" : view<419430400xi8>
@@ -34754,7 +35252,11 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
       kernel.launch @agnes_bf16_gemv[%c_512, %T](%c_512, %c_2560, %T, %blk_in, %l55_mgate_w, %qsa_k) : [index, index](index, index, index, buffer, view<2621440xi8>, buffer)
     }
   }
+  scf.if %use_large_projection {
+  kernel.launch @agnes_moe_router_topk10_pf[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  } else {
   kernel.launch @agnes_moe_router_topk10[%T](%T, %qsa_k, %route_ids, %route_ws) : [index](index, buffer, buffer, buffer)
+  }
   %l55_guc = command.parameter %weights, "l55.moe.gu.wq" : view<838860800xi8>
   %l55_gus = command.parameter %weights, "l55.moe.gu.wsc" : view<13107200xi8>
   %l55_dnc = command.parameter %weights, "l55.moe.dn.wq" : view<419430400xi8>
