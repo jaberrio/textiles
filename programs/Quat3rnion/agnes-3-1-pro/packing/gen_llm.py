@@ -32,9 +32,24 @@ def emit_fp8_lin(lines, name_prefix: str, M: int, K: int, x_var: str, out_var: s
     lines.append(f"  scf.if {use_wmma_var} {{")
     if (not is_verify_dyn) and (not do_silu4) and (M % 128 == 0):
         m_t128 = M // 128
+        large_projection = M == 2560 and K == 6144
+        if large_projection:
+            # At this point the residual/gate and attention consumers have
+            # finished with tmp_b and tmp_c. Reuse their storage. For T >=
+            # 1024, tmp_b holds at least 40 MiB (weights need 30 MiB), and
+            # tmp_c has 2x the space needed by the padded FP16 input.
+            assert rows_var == "%T" and x_var == "%tmp_a" and out_var == "%blk_out"
+            lines.append("    scf.if %use_large_projection {")
+            lines.append(f"      kernel.launch @agnes_tile_w[%c_24, %c_160](%c_2560, %c_6144, {cw}, {sw}, %tmp_b) : [index, index](index, index, view<{c_bytes}xi8>, view<{s_bytes}xi8>, buffer)")
+            lines.append(f"      kernel.launch @agnes_tile_x[%c_24, %T_t16](%T, %c_6144, %tmp_a, {sw}, %tmp_c) : [index, index](index, index, buffer, view<{s_bytes}xi8>, buffer)")
+            lines.append(f"      kernel.launch @agnes_block_gemm[%c_40, %T_t64](%c_2560, %c_6144, %T, %tmp_c, %tmp_b, {sw}, %blk_out) : [index, index](index, index, index, buffer, buffer, view<{s_bytes}xi8>, buffer)")
+            lines.append("    } else {")
         lines.append(
             f"    kernel.launch @agnes_fp8_blk64_wmma_fast[%c_{m_t128}, {t_t64_var}](%c_{M}, %c_{K}, {rows_var}, {x_var}, {cw}, {sw}, {out_var}) : [index, index](index, index, index, buffer, view<{c_bytes}xi8>, view<{s_bytes}xi8>, buffer)"
         )
+        if large_projection:
+            lines.append("    }")
+
     else:
         lines.append(
             f"    kernel.launch @agnes_fp8_blk64_wmma[%c_{m_t64}, {t_t64_var}](%c_{M}, %c_{K}, {rows_var}, {silu_flag}, {x_var}, {cw}, {sw}, {out_var}) : [index, index](index, index, index, i1, buffer, view<{c_bytes}xi8>, view<{s_bytes}xi8>, buffer)"
@@ -250,6 +265,8 @@ def emit_target_body(lines, is_verify: bool):
     lines.append("  %P = index.mul %T, %c_10 : index")
     lines.append("  %use_t4 = index.cmp uge, %T, %c_2 : index")
     lines.append("  %use_wmma = index.cmp uge, %T, %c_16 : index")
+    if not is_verify:
+        lines.append("  %use_large_projection = index.cmp uge, %T, %c_1024 : index")
     lines.append("  %use_moe_wmma = index.cmp uge, %T, %c_64 : index")
     lines.append("  %T_p3 = index.add %T, %c_3 : index")
     lines.append("  %T_t4 = index.div %T_p3, %c_4 : index")

@@ -555,7 +555,7 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_hc_inject_norm_f16") @agnes_h
   %c4 = index.constant 4 : index
   %c1 = index.constant 1 : index
   %th = index.constant 128 : index
-  kernel.launch.config workgroups(%T, %c4, %c1) workgroup_size(%th, %c1, %c1) : index
+  kernel.launch.config workgroups(%c4, %T, %c1) workgroup_size(%th, %c1, %c1) : index
 } launch(%T_a: index, %inj_b: buffer, %y_b: buffer, %nw_b: buffer, %h_b: buffer, %hn_out_b: buffer) {
   %inj, %y_buf, %nw, %h, %hn_out = buffer.assume.noalias %inj_b, %y_b, %nw_b, %h_b, %hn_out_b : buffer, buffer, buffer, buffer, buffer
   %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
@@ -565,11 +565,11 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_hc_inject_norm_f16") @agnes_h
   %c256 = index.constant 256 : index
   %c384 = index.constant 384 : index
   %c512 = index.constant 512 : index
-  %t_r = kernel.workgroup.id<x> : index
+  %t_r = kernel.workgroup.id<y> : index
   %in_t = index.cmp ult, %t_r, %T : index
   scf.if %in_t {
     %t = index.assume %t_r [lt(%t_r, %T)] : index
-    %s_r = kernel.workgroup.id<y> : index
+    %s_r = kernel.workgroup.id<x> : index
     %s = index.assume %s_r [range(%s_r, 0, 3)] : index
     %tid_r = kernel.workitem.id<x> : index
     %tid = index.assume %tid_r [range(%tid_r, 0, 127)] : index
