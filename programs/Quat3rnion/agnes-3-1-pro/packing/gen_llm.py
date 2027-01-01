@@ -130,7 +130,7 @@ def emit_w4_lin_prequant(lines, name_prefix: str, M: int, K: int, G: int, out_va
     lines.append("  }")
 
 
-def emit_bf16_lin(lines, key: str, M: int, K: int, x_var: str, out_var: str, rows_var: str, tag: str):
+def emit_bf16_lin(lines, key: str, M: int, K: int, x_var: str, out_var: str, rows_var: str, tag: str, grouped_gate: bool = False):
     b_bytes = M * K * 2
     w = f"%{tag}_w"
     lines.append(f'  {w} = command.parameter %weights, "{key}" : view<{b_bytes}xi8>')
@@ -153,9 +153,15 @@ def emit_bf16_lin(lines, key: str, M: int, K: int, x_var: str, out_var: str, row
         lines.append("  }")
     else:
         lines.append("  scf.if %use_t4 {")
-        lines.append(
-            f"    kernel.launch @agnes_bf16_gemm_t4[%c_{M}, %T_t4](%c_{M}, %c_{K}, {rows_var}, {x_var}, {w}, {out_var}) : [index, index](index, index, index, buffer, view<{b_bytes}xi8>, buffer)"
-        )
+        if grouped_gate:
+            assert M == 48 and K == 2560
+            lines.append(
+                f"    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_{M}, %c_{K}, {rows_var}, {x_var}, {w}, {out_var}) : [index, index](index, index, index, buffer, view<{b_bytes}xi8>, buffer)"
+            )
+        else:
+            lines.append(
+                f"    kernel.launch @agnes_bf16_gemm_t4[%c_{M}, %T_t4](%c_{M}, %c_{K}, {rows_var}, {x_var}, {w}, {out_var}) : [index, index](index, index, index, buffer, view<{b_bytes}xi8>, buffer)"
+            )
         lines.append("  } else {")
         lines.append(
             f"    kernel.launch @agnes_bf16_gemv[%c_{M}, {rows_var}](%c_{M}, %c_{K}, {rows_var}, {x_var}, {w}, {out_var}) : [index, index](index, index, index, buffer, view<{b_bytes}xi8>, buffer)"
@@ -472,8 +478,8 @@ def emit_target_body(lines, is_verify: bool):
             emit_w4_quant_g256(lines, "%blk_in", prefill_is_a8=False)
             emit_w4_lin_prequant(lines, f"{wp}.gdn.qkv", 10240, 2560, 256, "%tmp_a", prefill_is_a8=False, tag=f"{lp}_gqkv", is_verify_dyn=is_verify)
             emit_w4_lin_prequant(lines, f"{wp}.gdn.z", 6144, 2560, 256, "%tmp_c", prefill_is_a8=False, tag=f"{lp}_gz", is_verify_dyn=is_verify)
-            emit_bf16_lin(lines, f"{wp}.gdn.a", 48, 2560, "%blk_in", "%gdn_a", "%T", f"{lp}_ga")
-            emit_bf16_lin(lines, f"{wp}.gdn.b", 48, 2560, "%blk_in", "%gdn_b", "%T", f"{lp}_gb")
+            emit_bf16_lin(lines, f"{wp}.gdn.a", 48, 2560, "%blk_in", "%gdn_a", "%T", f"{lp}_ga", grouped_gate=not is_verify)
+            emit_bf16_lin(lines, f"{wp}.gdn.b", 48, 2560, "%blk_in", "%gdn_b", "%T", f"{lp}_gb", grouped_gate=not is_verify)
             lines.append(f'  %{lp}_gcw = command.parameter %weights, "{wp}.gdn.conv1d" : view<163840xi8>')
             lines.append(f'  %{lp}_gal = command.parameter %weights, "{wp}.gdn.A_log" : view<192xi8>')
             lines.append(f'  %{lp}_gdt = command.parameter %weights, "{wp}.gdn.dt_bias" : view<192xi8>')

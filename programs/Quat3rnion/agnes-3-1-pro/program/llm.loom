@@ -7312,6 +7312,239 @@ kernel.def target(@agnes_fp8_w32) export("agnes_bf16_gemm_t4") @agnes_bf16_gemm_
   kernel.return
 }
 
+// Adjacent GDN gate columns share FP32 rows. The per-column reduction order stays fixed.
+kernel.def target(@agnes_fp8_w32) export("agnes_bf16_gate_t4") @agnes_bf16_gate_t4(%M: index, %T_t4: index) {
+  %c1 = index.constant 1 : index
+  %th = index.constant 32 : index
+  kernel.launch.config workgroups(%M, %T_t4, %c1) workgroup_size(%th, %c1, %c1) : index
+} launch(%M_a: index, %K_a: index, %T_a: index, %x_b: buffer, %w_b: buffer, %out_b: buffer) {
+  %x, %w, %out = buffer.assume.noalias %x_b, %w_b, %out_b : buffer, buffer, buffer
+  %M = index.assume %M_a [range(%M_a, 1, 512)] : index
+  %K = index.assume %K_a [range(%K_a, 64, 32768), multiple_of(%K_a, 64)] : index
+  %T = index.assume %T_a [range(%T_a, 1, 4096)] : index
+  %o0 = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c32 = index.constant 32 : index
+  %row_r = kernel.workgroup.id<x> : index
+  %tb_r = kernel.workgroup.id<y> : index
+  %cols = index.constant 6 : index
+  %rbase = index.mul %row_r, %cols : index
+  %t0_r = index.mul %tb_r, %c4 : index
+  %t1_r = index.add %t0_r, %c1 : index
+  %t2_r = index.add %t0_r, %c2 : index
+  %t3_r = index.add %t0_r, %c3 : index
+  %tm1 = index.sub %T, %c1 : index
+  %in0 = index.cmp ult, %t0_r, %T : index
+  %in1 = index.cmp ult, %t1_r, %T : index
+  %in2 = index.cmp ult, %t2_r, %T : index
+  %in3 = index.cmp ult, %t3_r, %T : index
+  %t0_c = scf.select %in0, %t0_r, %tm1 : index
+  %t1_c = scf.select %in1, %t1_r, %tm1 : index
+  %t2_c = scf.select %in2, %t2_r, %tm1 : index
+  %t3_c = scf.select %in3, %t3_r, %tm1 : index
+  %t0 = index.assume %t0_c [lt(%t0_c, %T)] : index
+  %t1 = index.assume %t1_c [lt(%t1_c, %T)] : index
+  %t2 = index.assume %t2_c [lt(%t2_c, %T)] : index
+  %t3 = index.assume %t3_c [lt(%t3_c, %T)] : index
+  %lane = kernel.workitem.id<x> : index
+  %k8 = index.div %K, %c8 : index
+
+  %xv = buffer.view %x[%o0] : buffer -> view<[%T]x[%k8]x2x4xf32>
+  %wv = buffer.view %w[%o0] : buffer -> view<[%M]x[%k8]x8xbf16>
+  %ov = buffer.view %out[%o0] : buffer -> view<[%T]x[%M]xf32>
+
+  %zf = scalar.constant 0.0 : f32
+  %ix0 = index.constant 0 : index
+  %r0 = index.add %rbase, %ix0 : index
+  %row0 = index.assume %r0 [lt(%r0, %M)] : index
+  %ix1 = index.constant 1 : index
+  %r1 = index.add %rbase, %ix1 : index
+  %row1 = index.assume %r1 [lt(%r1, %M)] : index
+  %ix2 = index.constant 2 : index
+  %r2 = index.add %rbase, %ix2 : index
+  %row2 = index.assume %r2 [lt(%r2, %M)] : index
+  %ix3 = index.constant 3 : index
+  %r3 = index.add %rbase, %ix3 : index
+  %row3 = index.assume %r3 [lt(%r3, %M)] : index
+  %ix4 = index.constant 4 : index
+  %r4 = index.add %rbase, %ix4 : index
+  %row4 = index.assume %r4 [lt(%r4, %M)] : index
+  %ix5 = index.constant 5 : index
+  %r5 = index.add %rbase, %ix5 : index
+  %row5 = index.assume %r5 [lt(%r5, %M)] : index
+  %a00, %a01, %a02, %a03, %a10, %a11, %a12, %a13, %a20, %a21, %a22, %a23, %a30, %a31, %a32, %a33, %a40, %a41, %a42, %a43, %a50, %a51, %a52, %a53 = scf.for %g = [%lane to %k8 step %c32](%s00 = %zf : f32, %s01 = %zf : f32, %s02 = %zf : f32, %s03 = %zf : f32, %s10 = %zf : f32, %s11 = %zf : f32, %s12 = %zf : f32, %s13 = %zf : f32, %s20 = %zf : f32, %s21 = %zf : f32, %s22 = %zf : f32, %s23 = %zf : f32, %s30 = %zf : f32, %s31 = %zf : f32, %s32 = %zf : f32, %s33 = %zf : f32, %s40 = %zf : f32, %s41 = %zf : f32, %s42 = %zf : f32, %s43 = %zf : f32, %s50 = %zf : f32, %s51 = %zf : f32, %s52 = %zf : f32, %s53 = %zf : f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32) {
+    %gb = index.assume %g [lt(%g, %k8)] : index
+    %x0a = vector.load %xv[%t0, %gb, 0, 0] : view<[%T]x[%k8]x2x4xf32> -> vector<4xf32>
+    %x0b = vector.load %xv[%t0, %gb, 1, 0] : view<[%T]x[%k8]x2x4xf32> -> vector<4xf32>
+    %x1a = vector.load %xv[%t1, %gb, 0, 0] : view<[%T]x[%k8]x2x4xf32> -> vector<4xf32>
+    %x1b = vector.load %xv[%t1, %gb, 1, 0] : view<[%T]x[%k8]x2x4xf32> -> vector<4xf32>
+    %x2a = vector.load %xv[%t2, %gb, 0, 0] : view<[%T]x[%k8]x2x4xf32> -> vector<4xf32>
+    %x2b = vector.load %xv[%t2, %gb, 1, 0] : view<[%T]x[%k8]x2x4xf32> -> vector<4xf32>
+    %x3a = vector.load %xv[%t3, %gb, 0, 0] : view<[%T]x[%k8]x2x4xf32> -> vector<4xf32>
+    %x3b = vector.load %xv[%t3, %gb, 1, 0] : view<[%T]x[%k8]x2x4xf32> -> vector<4xf32>
+    %wc0 = vector.load %wv[%row0, %gb, %c0] : view<[%M]x[%k8]x8xbf16> -> vector<8xbf16>
+    %wa0 = vector.slice %wc0[0] : vector<8xbf16> -> vector<4xbf16>
+    %wb0 = vector.slice %wc0[4] : vector<8xbf16> -> vector<4xbf16>
+    %vf0 = vector.extf %wa0 : vector<4xbf16> to vector<4xf32>
+    %vs0 = vector.extf %wb0 : vector<4xbf16> to vector<4xf32>
+    %q00 = vector.mulf %vs0, %x0b : vector<4xf32>
+    %dot00 = vector.fmaf %vf0, %x0a, %q00 : vector<4xf32>
+    %ns00 = vector.reduce<addf> %dot00, %s00 : vector<4xf32>, f32
+    %q01 = vector.mulf %vs0, %x1b : vector<4xf32>
+    %dot01 = vector.fmaf %vf0, %x1a, %q01 : vector<4xf32>
+    %ns01 = vector.reduce<addf> %dot01, %s01 : vector<4xf32>, f32
+    %q02 = vector.mulf %vs0, %x2b : vector<4xf32>
+    %dot02 = vector.fmaf %vf0, %x2a, %q02 : vector<4xf32>
+    %ns02 = vector.reduce<addf> %dot02, %s02 : vector<4xf32>, f32
+    %q03 = vector.mulf %vs0, %x3b : vector<4xf32>
+    %dot03 = vector.fmaf %vf0, %x3a, %q03 : vector<4xf32>
+    %ns03 = vector.reduce<addf> %dot03, %s03 : vector<4xf32>, f32
+    %wc1 = vector.load %wv[%row1, %gb, %c0] : view<[%M]x[%k8]x8xbf16> -> vector<8xbf16>
+    %wa1 = vector.slice %wc1[0] : vector<8xbf16> -> vector<4xbf16>
+    %wb1 = vector.slice %wc1[4] : vector<8xbf16> -> vector<4xbf16>
+    %vf1 = vector.extf %wa1 : vector<4xbf16> to vector<4xf32>
+    %vs1 = vector.extf %wb1 : vector<4xbf16> to vector<4xf32>
+    %q10 = vector.mulf %vs1, %x0b : vector<4xf32>
+    %dot10 = vector.fmaf %vf1, %x0a, %q10 : vector<4xf32>
+    %ns10 = vector.reduce<addf> %dot10, %s10 : vector<4xf32>, f32
+    %q11 = vector.mulf %vs1, %x1b : vector<4xf32>
+    %dot11 = vector.fmaf %vf1, %x1a, %q11 : vector<4xf32>
+    %ns11 = vector.reduce<addf> %dot11, %s11 : vector<4xf32>, f32
+    %q12 = vector.mulf %vs1, %x2b : vector<4xf32>
+    %dot12 = vector.fmaf %vf1, %x2a, %q12 : vector<4xf32>
+    %ns12 = vector.reduce<addf> %dot12, %s12 : vector<4xf32>, f32
+    %q13 = vector.mulf %vs1, %x3b : vector<4xf32>
+    %dot13 = vector.fmaf %vf1, %x3a, %q13 : vector<4xf32>
+    %ns13 = vector.reduce<addf> %dot13, %s13 : vector<4xf32>, f32
+    %wc2 = vector.load %wv[%row2, %gb, %c0] : view<[%M]x[%k8]x8xbf16> -> vector<8xbf16>
+    %wa2 = vector.slice %wc2[0] : vector<8xbf16> -> vector<4xbf16>
+    %wb2 = vector.slice %wc2[4] : vector<8xbf16> -> vector<4xbf16>
+    %vf2 = vector.extf %wa2 : vector<4xbf16> to vector<4xf32>
+    %vs2 = vector.extf %wb2 : vector<4xbf16> to vector<4xf32>
+    %q20 = vector.mulf %vs2, %x0b : vector<4xf32>
+    %dot20 = vector.fmaf %vf2, %x0a, %q20 : vector<4xf32>
+    %ns20 = vector.reduce<addf> %dot20, %s20 : vector<4xf32>, f32
+    %q21 = vector.mulf %vs2, %x1b : vector<4xf32>
+    %dot21 = vector.fmaf %vf2, %x1a, %q21 : vector<4xf32>
+    %ns21 = vector.reduce<addf> %dot21, %s21 : vector<4xf32>, f32
+    %q22 = vector.mulf %vs2, %x2b : vector<4xf32>
+    %dot22 = vector.fmaf %vf2, %x2a, %q22 : vector<4xf32>
+    %ns22 = vector.reduce<addf> %dot22, %s22 : vector<4xf32>, f32
+    %q23 = vector.mulf %vs2, %x3b : vector<4xf32>
+    %dot23 = vector.fmaf %vf2, %x3a, %q23 : vector<4xf32>
+    %ns23 = vector.reduce<addf> %dot23, %s23 : vector<4xf32>, f32
+    %wc3 = vector.load %wv[%row3, %gb, %c0] : view<[%M]x[%k8]x8xbf16> -> vector<8xbf16>
+    %wa3 = vector.slice %wc3[0] : vector<8xbf16> -> vector<4xbf16>
+    %wb3 = vector.slice %wc3[4] : vector<8xbf16> -> vector<4xbf16>
+    %vf3 = vector.extf %wa3 : vector<4xbf16> to vector<4xf32>
+    %vs3 = vector.extf %wb3 : vector<4xbf16> to vector<4xf32>
+    %q30 = vector.mulf %vs3, %x0b : vector<4xf32>
+    %dot30 = vector.fmaf %vf3, %x0a, %q30 : vector<4xf32>
+    %ns30 = vector.reduce<addf> %dot30, %s30 : vector<4xf32>, f32
+    %q31 = vector.mulf %vs3, %x1b : vector<4xf32>
+    %dot31 = vector.fmaf %vf3, %x1a, %q31 : vector<4xf32>
+    %ns31 = vector.reduce<addf> %dot31, %s31 : vector<4xf32>, f32
+    %q32 = vector.mulf %vs3, %x2b : vector<4xf32>
+    %dot32 = vector.fmaf %vf3, %x2a, %q32 : vector<4xf32>
+    %ns32 = vector.reduce<addf> %dot32, %s32 : vector<4xf32>, f32
+    %q33 = vector.mulf %vs3, %x3b : vector<4xf32>
+    %dot33 = vector.fmaf %vf3, %x3a, %q33 : vector<4xf32>
+    %ns33 = vector.reduce<addf> %dot33, %s33 : vector<4xf32>, f32
+    %wc4 = vector.load %wv[%row4, %gb, %c0] : view<[%M]x[%k8]x8xbf16> -> vector<8xbf16>
+    %wa4 = vector.slice %wc4[0] : vector<8xbf16> -> vector<4xbf16>
+    %wb4 = vector.slice %wc4[4] : vector<8xbf16> -> vector<4xbf16>
+    %vf4 = vector.extf %wa4 : vector<4xbf16> to vector<4xf32>
+    %vs4 = vector.extf %wb4 : vector<4xbf16> to vector<4xf32>
+    %q40 = vector.mulf %vs4, %x0b : vector<4xf32>
+    %dot40 = vector.fmaf %vf4, %x0a, %q40 : vector<4xf32>
+    %ns40 = vector.reduce<addf> %dot40, %s40 : vector<4xf32>, f32
+    %q41 = vector.mulf %vs4, %x1b : vector<4xf32>
+    %dot41 = vector.fmaf %vf4, %x1a, %q41 : vector<4xf32>
+    %ns41 = vector.reduce<addf> %dot41, %s41 : vector<4xf32>, f32
+    %q42 = vector.mulf %vs4, %x2b : vector<4xf32>
+    %dot42 = vector.fmaf %vf4, %x2a, %q42 : vector<4xf32>
+    %ns42 = vector.reduce<addf> %dot42, %s42 : vector<4xf32>, f32
+    %q43 = vector.mulf %vs4, %x3b : vector<4xf32>
+    %dot43 = vector.fmaf %vf4, %x3a, %q43 : vector<4xf32>
+    %ns43 = vector.reduce<addf> %dot43, %s43 : vector<4xf32>, f32
+    %wc5 = vector.load %wv[%row5, %gb, %c0] : view<[%M]x[%k8]x8xbf16> -> vector<8xbf16>
+    %wa5 = vector.slice %wc5[0] : vector<8xbf16> -> vector<4xbf16>
+    %wb5 = vector.slice %wc5[4] : vector<8xbf16> -> vector<4xbf16>
+    %vf5 = vector.extf %wa5 : vector<4xbf16> to vector<4xf32>
+    %vs5 = vector.extf %wb5 : vector<4xbf16> to vector<4xf32>
+    %q50 = vector.mulf %vs5, %x0b : vector<4xf32>
+    %dot50 = vector.fmaf %vf5, %x0a, %q50 : vector<4xf32>
+    %ns50 = vector.reduce<addf> %dot50, %s50 : vector<4xf32>, f32
+    %q51 = vector.mulf %vs5, %x1b : vector<4xf32>
+    %dot51 = vector.fmaf %vf5, %x1a, %q51 : vector<4xf32>
+    %ns51 = vector.reduce<addf> %dot51, %s51 : vector<4xf32>, f32
+    %q52 = vector.mulf %vs5, %x2b : vector<4xf32>
+    %dot52 = vector.fmaf %vf5, %x2a, %q52 : vector<4xf32>
+    %ns52 = vector.reduce<addf> %dot52, %s52 : vector<4xf32>, f32
+    %q53 = vector.mulf %vs5, %x3b : vector<4xf32>
+    %dot53 = vector.fmaf %vf5, %x3a, %q53 : vector<4xf32>
+    %ns53 = vector.reduce<addf> %dot53, %s53 : vector<4xf32>, f32
+    scf.yield %ns00, %ns01, %ns02, %ns03, %ns10, %ns11, %ns12, %ns13, %ns20, %ns21, %ns22, %ns23, %ns30, %ns31, %ns32, %ns33, %ns40, %ns41, %ns42, %ns43, %ns50, %ns51, %ns52, %ns53 : f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32
+  }
+  %f00 = kernel.subgroup.reduce<addf> %a00 : f32
+  %f01 = kernel.subgroup.reduce<addf> %a01 : f32
+  %f02 = kernel.subgroup.reduce<addf> %a02 : f32
+  %f03 = kernel.subgroup.reduce<addf> %a03 : f32
+  %f10 = kernel.subgroup.reduce<addf> %a10 : f32
+  %f11 = kernel.subgroup.reduce<addf> %a11 : f32
+  %f12 = kernel.subgroup.reduce<addf> %a12 : f32
+  %f13 = kernel.subgroup.reduce<addf> %a13 : f32
+  %f20 = kernel.subgroup.reduce<addf> %a20 : f32
+  %f21 = kernel.subgroup.reduce<addf> %a21 : f32
+  %f22 = kernel.subgroup.reduce<addf> %a22 : f32
+  %f23 = kernel.subgroup.reduce<addf> %a23 : f32
+  %f30 = kernel.subgroup.reduce<addf> %a30 : f32
+  %f31 = kernel.subgroup.reduce<addf> %a31 : f32
+  %f32 = kernel.subgroup.reduce<addf> %a32 : f32
+  %f33 = kernel.subgroup.reduce<addf> %a33 : f32
+  %f40 = kernel.subgroup.reduce<addf> %a40 : f32
+  %f41 = kernel.subgroup.reduce<addf> %a41 : f32
+  %f42 = kernel.subgroup.reduce<addf> %a42 : f32
+  %f43 = kernel.subgroup.reduce<addf> %a43 : f32
+  %f50 = kernel.subgroup.reduce<addf> %a50 : f32
+  %f51 = kernel.subgroup.reduce<addf> %a51 : f32
+  %f52 = kernel.subgroup.reduce<addf> %a52 : f32
+  %f53 = kernel.subgroup.reduce<addf> %a53 : f32
+  %is0 = index.cmp eq, %lane, %c0 : index
+  scf.if %is0 {
+    scf.if %in0 { view.store %f00, %ov[%t0, %row0] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in1 { view.store %f01, %ov[%t1, %row0] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in2 { view.store %f02, %ov[%t2, %row0] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in3 { view.store %f03, %ov[%t3, %row0] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in0 { view.store %f10, %ov[%t0, %row1] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in1 { view.store %f11, %ov[%t1, %row1] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in2 { view.store %f12, %ov[%t2, %row1] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in3 { view.store %f13, %ov[%t3, %row1] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in0 { view.store %f20, %ov[%t0, %row2] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in1 { view.store %f21, %ov[%t1, %row2] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in2 { view.store %f22, %ov[%t2, %row2] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in3 { view.store %f23, %ov[%t3, %row2] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in0 { view.store %f30, %ov[%t0, %row3] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in1 { view.store %f31, %ov[%t1, %row3] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in2 { view.store %f32, %ov[%t2, %row3] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in3 { view.store %f33, %ov[%t3, %row3] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in0 { view.store %f40, %ov[%t0, %row4] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in1 { view.store %f41, %ov[%t1, %row4] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in2 { view.store %f42, %ov[%t2, %row4] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in3 { view.store %f43, %ov[%t3, %row4] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in0 { view.store %f50, %ov[%t0, %row5] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in1 { view.store %f51, %ov[%t1, %row5] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in2 { view.store %f52, %ov[%t2, %row5] : f32, view<[%T]x[%M]xf32> }
+    scf.if %in3 { view.store %f53, %ov[%t3, %row5] : f32, view<[%T]x[%M]xf32> }
+  }
+  kernel.return
+}
+
 // 6) Zero-LDS 4-token register-tiled FP8-blk64 exact-FP32 GEMM (2 <= T < 16): 4 rows/WG x 4 tokens/tile.
 //    Unpacks 16 FP8 weights ONCE and FMAs against 4 tokens (t0..t3) in registers (0 B LDS, 0 barriers, optional silu(/4)).
 //    Launch: workgroups = (M / 4, ceil(T / 4), 1), workgroup_size = (128, 1, 1).
@@ -17859,13 +18092,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l0_ga_w = command.parameter %weights, "l0.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l0_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l0_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l0_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l0_gb_w = command.parameter %weights, "l0.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l0_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l0_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l0_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -18086,13 +18319,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l1_ga_w = command.parameter %weights, "l1.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l1_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l1_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l1_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l1_gb_w = command.parameter %weights, "l1.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l1_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l1_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l1_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -18290,13 +18523,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l2_ga_w = command.parameter %weights, "l2.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l2_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l2_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l2_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l2_gb_w = command.parameter %weights, "l2.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l2_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l2_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l2_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -18726,13 +18959,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l4_ga_w = command.parameter %weights, "l4.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l4_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l4_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l4_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l4_gb_w = command.parameter %weights, "l4.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l4_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l4_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l4_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -18930,13 +19163,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l5_ga_w = command.parameter %weights, "l5.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l5_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l5_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l5_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l5_gb_w = command.parameter %weights, "l5.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l5_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l5_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l5_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -19135,13 +19368,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l6_ga_w = command.parameter %weights, "l6.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l6_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l6_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l6_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l6_gb_w = command.parameter %weights, "l6.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l6_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l6_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l6_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -19571,13 +19804,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l8_ga_w = command.parameter %weights, "l8.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l8_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l8_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l8_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l8_gb_w = command.parameter %weights, "l8.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l8_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l8_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l8_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -19775,13 +20008,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l9_ga_w = command.parameter %weights, "l9.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l9_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l9_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l9_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l9_gb_w = command.parameter %weights, "l9.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l9_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l9_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l9_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -19979,13 +20212,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l10_ga_w = command.parameter %weights, "l10.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l10_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l10_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l10_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l10_gb_w = command.parameter %weights, "l10.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l10_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l10_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l10_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -20415,13 +20648,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l12_ga_w = command.parameter %weights, "l12.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l12_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l12_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l12_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l12_gb_w = command.parameter %weights, "l12.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l12_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l12_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l12_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -20619,13 +20852,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l13_ga_w = command.parameter %weights, "l13.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l13_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l13_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l13_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l13_gb_w = command.parameter %weights, "l13.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l13_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l13_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l13_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -20823,13 +21056,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l14_ga_w = command.parameter %weights, "l14.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l14_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l14_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l14_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l14_gb_w = command.parameter %weights, "l14.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l14_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l14_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l14_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -21260,13 +21493,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l16_ga_w = command.parameter %weights, "l16.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l16_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l16_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l16_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l16_gb_w = command.parameter %weights, "l16.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l16_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l16_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l16_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -21464,13 +21697,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l17_ga_w = command.parameter %weights, "l17.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l17_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l17_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l17_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l17_gb_w = command.parameter %weights, "l17.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l17_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l17_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l17_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -21668,13 +21901,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l18_ga_w = command.parameter %weights, "l18.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l18_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l18_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l18_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l18_gb_w = command.parameter %weights, "l18.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l18_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l18_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l18_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -22104,13 +22337,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l20_ga_w = command.parameter %weights, "l20.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l20_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l20_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l20_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l20_gb_w = command.parameter %weights, "l20.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l20_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l20_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l20_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -22308,13 +22541,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l21_ga_w = command.parameter %weights, "l21.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l21_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l21_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l21_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l21_gb_w = command.parameter %weights, "l21.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l21_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l21_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l21_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -22512,13 +22745,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l22_ga_w = command.parameter %weights, "l22.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l22_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l22_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l22_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l22_gb_w = command.parameter %weights, "l22.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l22_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l22_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l22_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -22948,13 +23181,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l24_ga_w = command.parameter %weights, "l20.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l24_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l24_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l24_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l24_gb_w = command.parameter %weights, "l20.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l24_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l24_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l24_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -23152,13 +23385,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l25_ga_w = command.parameter %weights, "l21.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l25_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l25_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l25_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l25_gb_w = command.parameter %weights, "l21.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l25_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l25_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l25_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -23356,13 +23589,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l26_ga_w = command.parameter %weights, "l22.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l26_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l26_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l26_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l26_gb_w = command.parameter %weights, "l22.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l26_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l26_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l26_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -23792,13 +24025,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l28_ga_w = command.parameter %weights, "l20.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l28_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l28_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l28_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l28_gb_w = command.parameter %weights, "l20.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l28_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l28_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l28_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -23996,13 +24229,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l29_ga_w = command.parameter %weights, "l21.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l29_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l29_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l29_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l29_gb_w = command.parameter %weights, "l21.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l29_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l29_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l29_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -24200,13 +24433,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l30_ga_w = command.parameter %weights, "l22.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l30_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l30_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l30_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l30_gb_w = command.parameter %weights, "l22.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l30_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l30_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l30_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -24636,13 +24869,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l32_ga_w = command.parameter %weights, "l32.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l32_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l32_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l32_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l32_gb_w = command.parameter %weights, "l32.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l32_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l32_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l32_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -24840,13 +25073,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l33_ga_w = command.parameter %weights, "l33.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l33_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l33_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l33_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l33_gb_w = command.parameter %weights, "l33.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l33_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l33_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l33_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -25045,13 +25278,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l34_ga_w = command.parameter %weights, "l34.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l34_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l34_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l34_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l34_gb_w = command.parameter %weights, "l34.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l34_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l34_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l34_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -25481,13 +25714,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l36_ga_w = command.parameter %weights, "l36.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l36_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l36_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l36_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l36_gb_w = command.parameter %weights, "l36.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l36_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l36_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l36_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -25685,13 +25918,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l37_ga_w = command.parameter %weights, "l37.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l37_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l37_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l37_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l37_gb_w = command.parameter %weights, "l37.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l37_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l37_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l37_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -25889,13 +26122,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l38_ga_w = command.parameter %weights, "l38.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l38_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l38_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l38_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l38_gb_w = command.parameter %weights, "l38.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l38_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l38_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l38_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -26325,13 +26558,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l40_ga_w = command.parameter %weights, "l40.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l40_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l40_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l40_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l40_gb_w = command.parameter %weights, "l40.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l40_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l40_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l40_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -26529,13 +26762,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l41_ga_w = command.parameter %weights, "l41.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l41_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l41_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l41_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l41_gb_w = command.parameter %weights, "l41.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l41_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l41_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l41_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -26733,13 +26966,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l42_ga_w = command.parameter %weights, "l42.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l42_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l42_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l42_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l42_gb_w = command.parameter %weights, "l42.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l42_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l42_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l42_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -27170,13 +27403,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l44_ga_w = command.parameter %weights, "l44.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l44_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l44_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l44_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l44_gb_w = command.parameter %weights, "l44.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l44_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l44_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l44_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -27374,13 +27607,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l45_ga_w = command.parameter %weights, "l45.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l45_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l45_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l45_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l45_gb_w = command.parameter %weights, "l45.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l45_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l45_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l45_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -27578,13 +27811,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l46_ga_w = command.parameter %weights, "l46.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l46_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l46_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l46_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l46_gb_w = command.parameter %weights, "l46.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l46_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l46_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l46_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -28014,13 +28247,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l48_ga_w = command.parameter %weights, "l48.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l48_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l48_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l48_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l48_gb_w = command.parameter %weights, "l48.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l48_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l48_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l48_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -28218,13 +28451,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l49_ga_w = command.parameter %weights, "l49.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l49_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l49_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l49_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l49_gb_w = command.parameter %weights, "l49.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l49_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l49_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l49_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -28422,13 +28655,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l50_ga_w = command.parameter %weights, "l50.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l50_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l50_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l50_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l50_gb_w = command.parameter %weights, "l50.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l50_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l50_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l50_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -28858,13 +29091,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l52_ga_w = command.parameter %weights, "l52.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l52_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l52_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l52_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l52_gb_w = command.parameter %weights, "l52.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l52_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l52_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l52_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -29062,13 +29295,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l53_ga_w = command.parameter %weights, "l53.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l53_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l53_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l53_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l53_gb_w = command.parameter %weights, "l53.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l53_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l53_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l53_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
@@ -29267,13 +29500,13 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   }
   %l54_ga_w = command.parameter %weights, "l54.gdn.a" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l54_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l54_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l54_ga_w, %gdn_a) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
   %l54_gb_w = command.parameter %weights, "l54.gdn.b" : view<245760xi8>
   scf.if %use_t4 {
-    kernel.launch @agnes_bf16_gemm_t4[%c_48, %T_t4](%c_48, %c_2560, %T, %blk_in, %l54_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
+    kernel.launch @agnes_bf16_gate_t4[%c_8, %T_t4](%c_48, %c_2560, %T, %blk_in, %l54_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   } else {
     kernel.launch @agnes_bf16_gemv[%c_48, %T](%c_48, %c_2560, %T, %blk_in, %l54_gb_w, %gdn_b) : [index, index](index, index, index, buffer, view<245760xi8>, buffer)
   }
