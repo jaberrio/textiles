@@ -578,7 +578,15 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_hc_inject_norm_f16") @agnes_h
     %yv = buffer.view %y_buf[%o0] : buffer -> view<[%T]x640x4xf32>
     %wv = buffer.view %nw[%o0] : buffer -> view<4x640x4xf32>
     %hv = buffer.view %h[%o0] : buffer -> view<[%T]x4x640x4xf32>
-    %ov = buffer.view %hn_out[%o0] : buffer -> view<[%T]x4x640x4xf16>
+    %lrstep = index.constant 8 : index
+    %lrpad = index.constant 7 : index
+    %lfour = index.constant 4 : index
+    %lt = index.add %T, %lrpad : index
+    %ltc = index.div %lt, %lrstep : index
+    %ltile = index.div %t, %lrstep : index
+    %ltb = index.assume %ltile [lt(%ltile, %ltc)] : index
+    %lrow = index.rem %t, %lrstep : index
+    %ov = buffer.view %hn_out[%o0] : buffer -> view<[%ltc]x4x160x8x4x4xf16>
 
     %i1 = index.add %tid, %c128 : index
     %i2 = index.add %tid, %c256 : index
@@ -658,11 +666,21 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_hc_inject_norm_f16") @agnes_h
     %o2_h = vector.fptrunc %o2_f : vector<4xf32> to vector<4xf16>
     %o3_h = vector.fptrunc %o3_f : vector<4xf32> to vector<4xf16>
     %o4_h = vector.fptrunc %o4_f : vector<4xf32> to vector<4xf16>
-    vector.store %o0_h, %ov[%t, %s, %tid, %c0] : vector<4xf16>, view<[%T]x4x640x4xf16>
-    vector.store %o1_h, %ov[%t, %s, %i1, %c0] : vector<4xf16>, view<[%T]x4x640x4xf16>
-    vector.store %o2_h, %ov[%t, %s, %i2, %c0] : vector<4xf16>, view<[%T]x4x640x4xf16>
-    vector.store %o3_h, %ov[%t, %s, %i3, %c0] : vector<4xf16>, view<[%T]x4x640x4xf16>
-    vector.store %o4_h, %ov[%t, %s, %i4, %c0] : vector<4xf16>, view<[%T]x4x640x4xf16>
+    %lcol0 = index.div %tid, %lfour : index
+    %lsub0 = index.rem %tid, %lfour : index
+    vector.store %o0_h, %ov[%ltb, %s, %lcol0, %lrow, %lsub0, %c0] : vector<4xf16>, view<[%ltc]x4x160x8x4x4xf16>
+    %lcol1 = index.div %i1, %lfour : index
+    %lsub1 = index.rem %i1, %lfour : index
+    vector.store %o1_h, %ov[%ltb, %s, %lcol1, %lrow, %lsub1, %c0] : vector<4xf16>, view<[%ltc]x4x160x8x4x4xf16>
+    %lcol2 = index.div %i2, %lfour : index
+    %lsub2 = index.rem %i2, %lfour : index
+    vector.store %o2_h, %ov[%ltb, %s, %lcol2, %lrow, %lsub2, %c0] : vector<4xf16>, view<[%ltc]x4x160x8x4x4xf16>
+    %lcol3 = index.div %i3, %lfour : index
+    %lsub3 = index.rem %i3, %lfour : index
+    vector.store %o3_h, %ov[%ltb, %s, %lcol3, %lrow, %lsub3, %c0] : vector<4xf16>, view<[%ltc]x4x160x8x4x4xf16>
+    %lcol4 = index.div %i4, %lfour : index
+    %lsub4 = index.rem %i4, %lfour : index
+    vector.store %o4_h, %ov[%ltb, %s, %lcol4, %lrow, %lsub4, %c0] : vector<4xf16>, view<[%ltc]x4x160x8x4x4xf16>
   }
   kernel.return
 }
@@ -702,7 +720,15 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_moe_reduce_inject_norm_f32") 
     %injv = buffer.view %inj[%o0] : buffer -> view<[%T]x4xf32>
     %wv = buffer.view %nw[%o0] : buffer -> view<4x640x4xf32>
     %hv = buffer.view %x4[%o0] : buffer -> view<[%T]x4x640x4xf32>
-    %ov = buffer.view %hn_out[%o0] : buffer -> view<[%T]x4x640x4xf16>
+    %lrstep = index.constant 8 : index
+    %lrpad = index.constant 7 : index
+    %lfour = index.constant 4 : index
+    %lt = index.add %T, %lrpad : index
+    %ltc = index.div %lt, %lrstep : index
+    %ltile = index.div %t, %lrstep : index
+    %ltb = index.assume %ltile [lt(%ltile, %ltc)] : index
+    %lrow = index.rem %t, %lrstep : index
+    %ov = buffer.view %hn_out[%o0] : buffer -> view<[%ltc]x4x160x8x4x4xf16>
 
     %i1 = index.add %tid, %c128 : index
     %i2 = index.add %tid, %c256 : index
@@ -810,11 +836,21 @@ kernel.def target(@agnes_moe_pf_w32) export("agnes_moe_reduce_inject_norm_f32") 
     %o2_h = vector.fptrunc %o2_f : vector<4xf32> to vector<4xf16>
     %o3_h = vector.fptrunc %o3_f : vector<4xf32> to vector<4xf16>
     %o4_h = vector.fptrunc %o4_f : vector<4xf32> to vector<4xf16>
-    vector.store %o0_h, %ov[%t, %s, %tid, %c0] : vector<4xf16>, view<[%T]x4x640x4xf16>
-    vector.store %o1_h, %ov[%t, %s, %i1, %c0] : vector<4xf16>, view<[%T]x4x640x4xf16>
-    vector.store %o2_h, %ov[%t, %s, %i2, %c0] : vector<4xf16>, view<[%T]x4x640x4xf16>
-    vector.store %o3_h, %ov[%t, %s, %i3, %c0] : vector<4xf16>, view<[%T]x4x640x4xf16>
-    vector.store %o4_h, %ov[%t, %s, %i4, %c0] : vector<4xf16>, view<[%T]x4x640x4xf16>
+    %lcol0 = index.div %tid, %lfour : index
+    %lsub0 = index.rem %tid, %lfour : index
+    vector.store %o0_h, %ov[%ltb, %s, %lcol0, %lrow, %lsub0, %c0] : vector<4xf16>, view<[%ltc]x4x160x8x4x4xf16>
+    %lcol1 = index.div %i1, %lfour : index
+    %lsub1 = index.rem %i1, %lfour : index
+    vector.store %o1_h, %ov[%ltb, %s, %lcol1, %lrow, %lsub1, %c0] : vector<4xf16>, view<[%ltc]x4x160x8x4x4xf16>
+    %lcol2 = index.div %i2, %lfour : index
+    %lsub2 = index.rem %i2, %lfour : index
+    vector.store %o2_h, %ov[%ltb, %s, %lcol2, %lrow, %lsub2, %c0] : vector<4xf16>, view<[%ltc]x4x160x8x4x4xf16>
+    %lcol3 = index.div %i3, %lfour : index
+    %lsub3 = index.rem %i3, %lfour : index
+    vector.store %o3_h, %ov[%ltb, %s, %lcol3, %lrow, %lsub3, %c0] : vector<4xf16>, view<[%ltc]x4x160x8x4x4xf16>
+    %lcol4 = index.div %i4, %lfour : index
+    %lsub4 = index.rem %i4, %lfour : index
+    vector.store %o4_h, %ov[%ltb, %s, %lcol4, %lrow, %lsub4, %c0] : vector<4xf16>, view<[%ltc]x4x160x8x4x4xf16>
   }
   kernel.return
 }

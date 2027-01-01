@@ -195,8 +195,20 @@ def emit_mhc4_pre(lines, prefix: str, has_inject: bool, tag: str, is_verify_dyn:
             lines.append(f"    scf.if {norm_skip_cond} {{")
             lines.append(f"      kernel.launch @agnes_hc_norm_4x2560_f16[%T](%T, %x4, {nw}, %hc_norm) : [index](index, buffer, view<40960xi8>, buffer)")
             lines.append("    }")
-        lines.append(f"    kernel.launch @agnes_hc_down_inj_wmma[%T_t64](%T, {inj_flag}, %hc_norm, {dnc}, {dns}, {inj_arg}, %hc_down, %hc_inj) : [index](index, i1, buffer, view<3276800xi8>, view<102400xi8>, {inj_ty}, buffer, buffer)")
+        # Use the otherwise dead FP32 mHC scratch for packed half weights.
+        lines.append(f"    kernel.launch @agnes_tile_w[%c_40, %c_20](%c_320, %c_10240, {dnc}, {dns}, %hc_up) : [index, index](index, index, view<3276800xi8>, view<102400xi8>, buffer)")
+        if has_inject:
+            lines.append(f"    kernel.launch @agnes_tile_inj[]({inj_arg}, %hc_up) : []({inj_ty}, buffer)")
+        lines.append(f"    kernel.launch @agnes_hc_down_inj_wmma[%T_t64](%T, {inj_flag}, %hc_norm, %hc_up, {dns}, {inj_arg}, %hc_down, %hc_inj) : [index](index, i1, buffer, buffer, view<102400xi8>, {inj_ty}, buffer, buffer)")
+        # Both preceding mHC inputs have been consumed. Reuse the packed
+        # weight buffer and stage at most ceil(T/16)*16*320 halfs in tmp_b.
+        lines.append("    scf.if %use_large_projection {")
+        lines.append(f"      kernel.launch @agnes_up_w[%c_5, %c_640](%c_10240, %c_320, {upc}, {ups}, %hc_up) : [index, index](index, index, view<3276800xi8>, view<102400xi8>, buffer)")
+        lines.append(f"      kernel.launch @agnes_up_x[%c_5, %T_t16](%T, %c_320, %hc_down, {ups}, %tmp_b) : [index, index](index, index, buffer, view<102400xi8>, buffer)")
+        lines.append("      kernel.launch @agnes_hc_up_local[%T_t32](%T, %tmp_b, %hc_up, %hc_norm, %blk_in) : [index](index, buffer, buffer, buffer, buffer)")
+        lines.append("    } else {")
         lines.append(f"    kernel.launch @agnes_hc_up_combine_wmma[%T_t64](%T, %hc_down, {upc}, {ups}, %hc_norm, %blk_in) : [index](index, buffer, view<3276800xi8>, view<102400xi8>, buffer, buffer)")
+        lines.append("    }")
         lines.append("  } else {")
         lines.append(f"    kernel.launch @agnes_hc_norm_4x2560[%T](%T, %x4, {nw}, %hc_norm) : [index](index, buffer, view<40960xi8>, buffer)")
         lines.append("    scf.if %use_t4 {")
@@ -309,13 +321,18 @@ def emit_target_body(lines, is_verify: bool):
             lines.append(f"  %has_tc_{ch} = index.cmp ugt, %T, %c_{ch} : index")
     lines.append("")
 
+    if not is_verify:
+        # 384 x 10240 halfs for T >= 16; never enlarge this allocation for decode.
+        lines.append("  %hc_packed = index.max %T, %c_192 : index")
+        lines.append("  %hc_up_alloc = scf.select %use_wmma, %hc_packed, %T : index")
+
     allocs = [
         ("desc", "%T", 16),
         ("mrope", "%T", 16),
         ("x4", "%T", 40960),
         ("hc_norm", "%T", 40960),
         ("hc_down", "%T", 1280),
-        ("hc_up", "%T", 40960),
+        ("hc_up", "%T" if is_verify else "%hc_up_alloc", 40960),
         ("hc_inj", "%T", 16),
         ("blk_in", "%T", 10240),
         ("blk_out", "%T", 10240),
