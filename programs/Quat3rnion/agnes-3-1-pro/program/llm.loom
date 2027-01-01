@@ -20912,8 +20912,9 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_gather_taps") @agnes_warm_ga
   %c1 = index.constant 1 : index
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c50, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
-} launch(%T_a: index, %res_b: buffer, %warm_list: buffer, %out_b: buffer) {
+} launch(%source_T_a: index, %T_a: index, %res_b: buffer, %warm_list: buffer, %out_b: buffer) {
   %res, %wlist, %out = buffer.assume.noalias %res_b, %warm_list, %out_b : buffer, buffer, buffer
+  %source_T = index.assume %source_T_a [range(%source_T_a, 1, 32768)] : index
   %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c256 = index.constant 256 : index
@@ -20928,10 +20929,10 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_gather_taps") @agnes_warm_ga
   %t32 = view.load %wlv[%k, 0] : view<[%T]x3xi32> -> i32
   %tb = scalar.assume %t32 [range(%t32, 0, 32767)] : i32
   %ti_r = index.cast %tb : i32 to index
-  %ti = index.assume %ti_r [lt(%ti_r, %T)] : index
-  %rv = buffer.view %res[%o0] : buffer -> view<[%T]x12800xbf16>
+  %ti = index.assume %ti_r [lt(%ti_r, %source_T)] : index
+  %rv = buffer.view %res[%o0] : buffer -> view<[%source_T]x12800xbf16>
   %ov = buffer.view %out[%o0] : buffer -> view<[%T]x12800xbf16>
-  %v = view.load %rv[%ti, %d] : view<[%T]x12800xbf16> -> bf16
+  %v = view.load %rv[%ti, %d] : view<[%source_T]x12800xbf16> -> bf16
   view.store %v, %ov[%k, %d] : bf16, view<[%T]x12800xbf16>
   kernel.return
 }
@@ -50728,7 +50729,7 @@ command.def public @llm_verify() launch(%weights: buffer, %residual: buffer, %me
 }
 
 command.def public @llm_draft_warm() launch(%dflash_kv: buffer, %dflash_fc: buffer, %residual: buffer, %accepted: buffer, %carry: buffer, %origins: buffer, %tokens: buffer) {
-  %T = config.get @llm.tokens : index
+  %source_T = config.get @llm.tokens : index
   %S = config.get @llm.spans : index
   %c_0 = index.constant 0 : index
   %c_1 = index.constant 1 : index
@@ -50743,11 +50744,14 @@ command.def public @llm_draft_warm() launch(%dflash_kv: buffer, %dflash_fc: buff
   %c_64 = index.constant 64 : index
   %c_160 = index.constant 160 : index
   %c_1024 = index.constant 1024 : index
+  %c_2048 = index.constant 2048 : index
   %c_2560 = index.constant 2560 : index
   %c_12800 = index.constant 12800 : index
   %b_true = scalar.constant true : i1
   %b_false = scalar.constant false : i1
 
+  %ring_rows = index.mul %S, %c_2048 : index
+  %T = index.min %source_T, %ring_rows : index
   %o12 = index.constant 12 : offset
   %sz_wl = index.scale %T, %o12 : index, offset -> offset
   %warm_list = buffer.alloca<global> align(256) %sz_wl : buffer
@@ -50765,18 +50769,21 @@ command.def public @llm_draft_warm() launch(%dflash_kv: buffer, %dflash_fc: buff
   %k_tmp = buffer.alloca<global> align(256) %sz_kv : buffer
   %v_tmp = buffer.alloca<global> align(256) %sz_kv : buffer
 
-  kernel.launch @agnes_warm_hist[%S](%T, %S, %accepted, %carry, %tokens) : [index](index, index, buffer, buffer, buffer)
+  kernel.launch @agnes_warm_hist[%S](%source_T, %S, %accepted, %carry, %tokens) : [index](index, index, buffer, buffer, buffer)
   kernel.launch @agnes_warm_build_list[](%T, %S, %accepted, %warm_list, %n_warm) : [](index, index, buffer, buffer, buffer)
-  kernel.launch @agnes_warm_gather_taps[%n_warm](%T, %residual, %warm_list, %warm_taps) : [buffer](index, buffer, buffer, buffer)
+  kernel.launch @agnes_warm_gather_taps[%n_warm](%source_T, %T, %residual, %warm_list, %warm_taps) : [buffer](index, index, buffer, buffer, buffer)
   %fc_c = command.parameter %dflash_fc, "fc.codes" : view<32768000xi8>
   %fc_s = command.parameter %dflash_fc, "fc.scales" : view<1024000xi8>
   %hn_w = command.parameter %dflash_fc, "hidden_norm.weight" : view<5120xi8>
   %df_tile = index.cmp uge, %T, %c_1024 : index
-  %df_wc = index.constant 65536000 : offset
+  %df_wsize = index.constant 65536000 : offset
   %df_t15 = index.add %T, %c_15 : index
   %df_n16 = index.div %df_t15, %c_16 : index
   %df_pad = index.mul %df_n16, %c_16 : index
-  %df_xc = index.scale %df_pad, %o25600 : index, offset -> offset
+  %df_xsize = index.scale %df_pad, %o25600 : index, offset -> offset
+  %df_min = index.constant 256 : offset
+  %df_wc = scf.select %df_tile, %df_wsize, %df_min : offset
+  %df_xc = scf.select %df_tile, %df_xsize, %df_min : offset
   %df_wtmp = buffer.alloca<global> align(256) %df_wc : buffer
   %df_xtmp = buffer.alloca<global> align(256) %df_xc : buffer
   scf.if %df_tile {

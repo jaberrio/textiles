@@ -182,8 +182,9 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_gather_taps") @agnes_warm_ga
   %c1 = index.constant 1 : index
   %th = index.constant 256 : index
   kernel.launch.config workgroups(%c50, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
-} launch(%T_a: index, %res_b: buffer, %warm_list: buffer, %out_b: buffer) {
+} launch(%source_T_a: index, %T_a: index, %res_b: buffer, %warm_list: buffer, %out_b: buffer) {
   %res, %wlist, %out = buffer.assume.noalias %res_b, %warm_list, %out_b : buffer, buffer, buffer
+  %source_T = index.assume %source_T_a [range(%source_T_a, 1, 32768)] : index
   %T = index.assume %T_a [range(%T_a, 1, 32768)] : index
   %o0 = index.constant 0 : offset
   %c256 = index.constant 256 : index
@@ -198,10 +199,10 @@ kernel.def target(@agnes_df_w32) export("agnes_warm_gather_taps") @agnes_warm_ga
   %t32 = view.load %wlv[%k, 0] : view<[%T]x3xi32> -> i32
   %tb = scalar.assume %t32 [range(%t32, 0, 32767)] : i32
   %ti_r = index.cast %tb : i32 to index
-  %ti = index.assume %ti_r [lt(%ti_r, %T)] : index
-  %rv = buffer.view %res[%o0] : buffer -> view<[%T]x12800xbf16>
+  %ti = index.assume %ti_r [lt(%ti_r, %source_T)] : index
+  %rv = buffer.view %res[%o0] : buffer -> view<[%source_T]x12800xbf16>
   %ov = buffer.view %out[%o0] : buffer -> view<[%T]x12800xbf16>
-  %v = view.load %rv[%ti, %d] : view<[%T]x12800xbf16> -> bf16
+  %v = view.load %rv[%ti, %d] : view<[%source_T]x12800xbf16> -> bf16
   view.store %v, %ov[%k, %d] : bf16, view<[%T]x12800xbf16>
   kernel.return
 }

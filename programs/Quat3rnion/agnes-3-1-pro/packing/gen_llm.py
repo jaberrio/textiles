@@ -843,13 +843,17 @@ def emit_target_body(lines, is_verify: bool):
 def emit_draft_warm(lines, dflash_fmt: str = "bf16"):
     """Emit @llm_draft_warm: 6-gram ring append + DFlash2 fc/hidden_norm/5x(k_proj+v_proj) -> %carry KV ring."""
     lines.append("command.def public @llm_draft_warm() launch(%dflash_kv: buffer, %dflash_fc: buffer, %residual: buffer, %accepted: buffer, %carry: buffer, %origins: buffer, %tokens: buffer) {")
-    lines.append("  %T = config.get @llm.tokens : index")
+    lines.append("  %source_T = config.get @llm.tokens : index")
     lines.append("  %S = config.get @llm.spans : index")
-    for c in (0, 1, 2, 3, 4, 10, 15, 16, 40, 50, 64, 160, 1024, 2560, 12800):
+    for c in (0, 1, 2, 3, 4, 10, 15, 16, 40, 50, 64, 160, 1024, 2048, 2560, 12800):
         lines.append(f"  %c_{c} = index.constant {c} : index")
     lines.append("  %b_true = scalar.constant true : i1")
     lines.append("  %b_false = scalar.constant false : i1")
     lines.append("")
+    # Each span contributes at most its last 2048 positions. Only the
+    # history update and the residual source index the full input.
+    lines.append("  %ring_rows = index.mul %S, %c_2048 : index")
+    lines.append("  %T = index.min %source_T, %ring_rows : index")
     lines.append("  %o12 = index.constant 12 : offset")
     lines.append("  %sz_wl = index.scale %T, %o12 : index, offset -> offset")
     lines.append("  %warm_list = buffer.alloca<global> align(256) %sz_wl : buffer")
@@ -867,9 +871,9 @@ def emit_draft_warm(lines, dflash_fmt: str = "bf16"):
     lines.append("  %k_tmp = buffer.alloca<global> align(256) %sz_kv : buffer")
     lines.append("  %v_tmp = buffer.alloca<global> align(256) %sz_kv : buffer")
     lines.append("")
-    lines.append("  kernel.launch @agnes_warm_hist[%S](%T, %S, %accepted, %carry, %tokens) : [index](index, index, buffer, buffer, buffer)")
+    lines.append("  kernel.launch @agnes_warm_hist[%S](%source_T, %S, %accepted, %carry, %tokens) : [index](index, index, buffer, buffer, buffer)")
     lines.append("  kernel.launch @agnes_warm_build_list[](%T, %S, %accepted, %warm_list, %n_warm) : [](index, index, buffer, buffer, buffer)")
-    lines.append("  kernel.launch @agnes_warm_gather_taps[%n_warm](%T, %residual, %warm_list, %warm_taps) : [buffer](index, buffer, buffer, buffer)")
+    lines.append("  kernel.launch @agnes_warm_gather_taps[%n_warm](%source_T, %T, %residual, %warm_list, %warm_taps) : [buffer](index, index, buffer, buffer, buffer)")
     if dflash_fmt == "bf16":
         lines.append('  %fc_w = command.parameter %dflash_fc, "fc.weight" : view<65536000xi8>')
         lines.append('  %hn_w = command.parameter %dflash_fc, "hidden_norm.weight" : view<5120xi8>')
@@ -889,11 +893,14 @@ def emit_draft_warm(lines, dflash_fmt: str = "bf16"):
         lines.append('  %fc_s = command.parameter %dflash_fc, "fc.scales" : view<1024000xi8>')
         lines.append('  %hn_w = command.parameter %dflash_fc, "hidden_norm.weight" : view<5120xi8>')
         lines.append("  %df_tile = index.cmp uge, %T, %c_1024 : index")
-        lines.append("  %df_wc = index.constant 65536000 : offset")
+        lines.append("  %df_wsize = index.constant 65536000 : offset")
         lines.append("  %df_t15 = index.add %T, %c_15 : index")
         lines.append("  %df_n16 = index.div %df_t15, %c_16 : index")
         lines.append("  %df_pad = index.mul %df_n16, %c_16 : index")
-        lines.append("  %df_xc = index.scale %df_pad, %o25600 : index, offset -> offset")
+        lines.append("  %df_xsize = index.scale %df_pad, %o25600 : index, offset -> offset")
+        lines.append("  %df_min = index.constant 256 : offset")
+        lines.append("  %df_wc = scf.select %df_tile, %df_wsize, %df_min : offset")
+        lines.append("  %df_xc = scf.select %df_tile, %df_xsize, %df_min : offset")
         lines.append("  %df_wtmp = buffer.alloca<global> align(256) %df_wc : buffer")
         lines.append("  %df_xtmp = buffer.alloca<global> align(256) %df_xc : buffer")
         lines.append("  scf.if %df_tile {")

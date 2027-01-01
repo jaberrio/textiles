@@ -65,7 +65,7 @@ def split_case(work, n, stop):
 def warm_case(work, lengths):
     """Check that each span contributes only its own last 2048 DFlash rows."""
     name = "warm_" + "_".join(map(str, lengths))
-    capacity = 32768
+    capacity = min(32768, 2048 * len(lengths))
     meta = np.zeros(4 + 9 * len(lengths), dtype=np.int32)
     meta[0] = len(lengths)
     expected = np.full((capacity, 3), -1, dtype=np.int32)
@@ -80,7 +80,7 @@ def warm_case(work, lengths):
         expected[used:used + len(tail), 2] = start + tail
         cursor += length
         used += len(tail)
-    assert cursor <= capacity
+    assert cursor <= 32768 and used <= capacity
     np.save(work / f"{name}_plan.npy", meta)
     np.save(work / f"{name}_expected.npy", expected.ravel())
     plan = f"tensor<{meta.size}xi32>"
@@ -124,7 +124,7 @@ def main():
                  for stop in range(4 if n == 32768 else 3)]
         # Use just the kernels under test so no runtime services are needed.
         cases += [warm_case(work, sizes) for sizes in (
-            (32768,), (2047, 2048, 2049, 0), (4097, 8192, 12290, 8189))]
+            (32768,), (30720,), (2047, 2048, 2049, 0), (4097, 8192, 12290, 8189))]
         warm = next(k for k in graph.split("kernel.def ") if 'export("agnes_warm_build_list")' in k.splitlines()[0])
         target = next(line for line in graph.splitlines() if line.startswith("amdgpu.target") and "@agnes_df_w32 " in line)
         kernels = [target, "kernel.def " + warm.split("\n}\n", 1)[0] + "\n}"]
