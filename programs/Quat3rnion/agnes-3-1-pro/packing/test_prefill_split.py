@@ -113,11 +113,55 @@ def check_last_route(graph):
         assert f"scf.if %{path}_route " not in tail
 
 
+def check_hc_scratch(graph):
+    """Check the prefill sharing boundary and temporary lifetimes in each layer."""
+    advance = graph.split("command.def public @llm_advance()", 1)[1].split("command.def public", 1)[0]
+    assert "%hc_up = scf.select %hc_share, %moe_dn, %hc_small : buffer" in advance
+    assert "%hc_share = index.cmp uge, %T, %hc_min_share" in advance
+    assert "%gdn_vn = scf.select %hc_share, %moe_dn, %vn_small" in advance
+    assert "%tmp_d = scf.select %hc_share, %hc_norm, %tmp_d_small" in advance
+    assert "%hc_up_alloc = scf.select %hc_share, %c_1, %hc_rows" in advance
+    assert "%sz_hc_small = index.scale %hc_up_alloc, %sz_hc_small_s" in advance
+    assert "%sz_moe_dn = index.scale %T, %sz_moe_dn_s" in advance
+
+    def constant(name):
+        return int(advance.split(f"%{name} = index.constant ", 1)[1].split()[0])
+
+    width, stride = constant("sz_hc_small_s"), constant("sz_moe_dn_s")
+    minimum = constant("hc_min_share")
+    assert minimum == (192 * width + stride - 1) // stride and stride >= width
+    assert constant("sz_vn_small_s") <= stride
+    assert constant("sz_tmp_d_small_s") <= constant("sz_hc_norm_s")
+
+    layers = advance.split("// ================= Layer ")[1:]
+    assert len(layers) == 56
+    for layer in layers:
+        launches = layer.split("// ================= Final mHC4")[0].split("kernel.launch ")[1:]
+        # PLE/mixer, optional GDN V, second mixer, then expert output.
+        phases = []
+        temporary = False
+        for launch in launches:
+            op = launch.split(" : [")[0]
+            uses = [k for k in ("hc_up", "gdn_vn", "moe_dn") if "%" + k in op]
+            assert len(uses) <= 1
+            if uses and phases[-1:] != uses:
+                phases.extend(uses)
+            if "%tmp_d" in op:
+                assert "%hc_norm" not in op
+                temporary = True
+            if temporary and "%hc_norm" in op:
+                assert op.startswith(("@agnes_hc_inject_norm", "@agnes_mixed_g",
+                                      "@agnes_red_slice", "@agnes_moe_reduce_inject_norm"))
+                temporary = False
+        assert phases in (["hc_up", "gdn_vn", "hc_up", "moe_dn"], ["hc_up", "moe_dn"])
+
+
 def main():
     program = Path(__file__).resolve().parents[1] / "program"
     source = (program / "engram.loom").read_text(encoding="utf-8")
     graph = (program / "llm.loom").read_text(encoding="utf-8")
     check_last_route(graph)
+    check_hc_scratch(graph)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         cases = [split_case(work, n, stop) for n in (4097, 4098, 8224, 28704, 32768)

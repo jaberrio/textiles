@@ -378,7 +378,15 @@ def emit_target_body(lines, is_verify: bool):
     if not is_verify:
         # 384 x 10240 halfs for T >= 16; never enlarge this allocation for decode.
         lines.append("  %hc_packed = index.max %T, %c_192 : index")
-        lines.append("  %hc_up_alloc = scf.select %use_wmma, %hc_packed, %T : index")
+        # PLE and mHC finish using hc_up before the MoE down projection.
+        # Each reduction consumes moe_dn before the next mHC or PLE launch.
+        # At 77+ rows 102400*T covers max(T, 192)*40960 including tile pack.
+        lines.append("  %hc_min_share = index.constant 77 : index")
+        lines.append("  %hc_share = index.cmp uge, %T, %hc_min_share : index")
+        lines.append("  %hc_rows = scf.select %use_wmma, %hc_packed, %T : index")
+        lines.append("  %hc_up_alloc = scf.select %hc_share, %c_1, %hc_rows : index")
+        lines.append("  %tmp_d_rows = scf.select %hc_share, %c_1, %T : index")
+        lines.append("  %vn_rows = scf.select %hc_share, %c_1, %gdn_t_alloc : index")
 
     allocs = [
         ("desc", "%T", 16),
@@ -386,7 +394,7 @@ def emit_target_body(lines, is_verify: bool):
         ("x4", "%T", 40960),
         ("hc_norm", "%T", 40960),
         ("hc_down", "%T", 1280),
-        ("hc_up", "%T" if is_verify else "%hc_up_alloc", 40960),
+        ("hc_up" if is_verify else "hc_small", "%T" if is_verify else "%hc_up_alloc", 40960),
         ("hc_inj", "%T", 16),
         ("mlp_inj", "%T", 16),
         ("blk_in", "%T", 10240),
@@ -394,7 +402,7 @@ def emit_target_body(lines, is_verify: bool):
         ("tmp_a", "%T", 49152),
         ("tmp_b", "%T", 40960),
         ("tmp_c", "%T", 24576),
-        ("tmp_d", "%T", 24576),
+        ("tmp_d", "%T", 24576) if is_verify else ("tmp_d_small", "%tmp_d_rows", 24576),
         ("gdn_a", "%T", 192),
         ("gdn_b", "%T", 192),
         ("qsa_k", "%T", 2048),
@@ -432,7 +440,7 @@ def emit_target_body(lines, is_verify: bool):
             ("idx_sc", "%idx_alloc_n", 512),
             ("gdn_qn", "%gdn_t_alloc", 4096),
             ("gdn_kn", "%gdn_t_alloc", 4096),
-            ("gdn_vn", "%gdn_t_alloc", 12288),
+            ("vn_small", "%vn_rows", 12288),
             ("gdn_wy_a", "%gdn_nc_cap", 98304),
             ("gdn_wy_l", "%gdn_nc_cap", 98304),
             ("gdn_wy_g", "%gdn_nc_cap", 24576),
@@ -446,6 +454,13 @@ def emit_target_body(lines, is_verify: bool):
         lines.append(f"  %sz_{name}_s = index.constant {stride} : offset")
         lines.append(f"  %sz_{name} = index.scale {count_var}, %sz_{name}_s : index, offset -> offset")
         lines.append(f"  %{name} = buffer.alloca<global> align(256) %sz_{name} : buffer")
+    if not is_verify:
+        lines.append("  %hc_up = scf.select %hc_share, %moe_dn, %hc_small : buffer")
+        # GDN consumes V between the two mixers, also before any MoE output.
+        # Attention and shared-expert temporaries are dead by the time the
+        # injection or expert reduction writes the next residual norm.
+        lines.append("  %gdn_vn = scf.select %hc_share, %moe_dn, %vn_small : buffer")
+        lines.append("  %tmp_d = scf.select %hc_share, %hc_norm, %tmp_d_small : buffer")
     if is_verify:
         lines.append("  %sz_spec_p = index.constant 16128 : offset")
         lines.append("  %spec_gdn_params = buffer.alloca<global> align(256) %sz_spec_p : buffer")

@@ -24003,7 +24003,12 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %has_tc_31744 = index.cmp ugt, %T, %c_31744 : index
 
   %hc_packed = index.max %T, %c_192 : index
-  %hc_up_alloc = scf.select %use_wmma, %hc_packed, %T : index
+  %hc_min_share = index.constant 77 : index
+  %hc_share = index.cmp uge, %T, %hc_min_share : index
+  %hc_rows = scf.select %use_wmma, %hc_packed, %T : index
+  %hc_up_alloc = scf.select %hc_share, %c_1, %hc_rows : index
+  %tmp_d_rows = scf.select %hc_share, %c_1, %T : index
+  %vn_rows = scf.select %hc_share, %c_1, %gdn_t_alloc : index
   %sz_desc_s = index.constant 16 : offset
   %sz_desc = index.scale %T, %sz_desc_s : index, offset -> offset
   %desc = buffer.alloca<global> align(256) %sz_desc : buffer
@@ -24019,9 +24024,9 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %sz_hc_down_s = index.constant 1280 : offset
   %sz_hc_down = index.scale %T, %sz_hc_down_s : index, offset -> offset
   %hc_down = buffer.alloca<global> align(256) %sz_hc_down : buffer
-  %sz_hc_up_s = index.constant 40960 : offset
-  %sz_hc_up = index.scale %hc_up_alloc, %sz_hc_up_s : index, offset -> offset
-  %hc_up = buffer.alloca<global> align(256) %sz_hc_up : buffer
+  %sz_hc_small_s = index.constant 40960 : offset
+  %sz_hc_small = index.scale %hc_up_alloc, %sz_hc_small_s : index, offset -> offset
+  %hc_small = buffer.alloca<global> align(256) %sz_hc_small : buffer
   %sz_hc_inj_s = index.constant 16 : offset
   %sz_hc_inj = index.scale %T, %sz_hc_inj_s : index, offset -> offset
   %hc_inj = buffer.alloca<global> align(256) %sz_hc_inj : buffer
@@ -24043,9 +24048,9 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %sz_tmp_c_s = index.constant 24576 : offset
   %sz_tmp_c = index.scale %T, %sz_tmp_c_s : index, offset -> offset
   %tmp_c = buffer.alloca<global> align(256) %sz_tmp_c : buffer
-  %sz_tmp_d_s = index.constant 24576 : offset
-  %sz_tmp_d = index.scale %T, %sz_tmp_d_s : index, offset -> offset
-  %tmp_d = buffer.alloca<global> align(256) %sz_tmp_d : buffer
+  %sz_tmp_d_small_s = index.constant 24576 : offset
+  %sz_tmp_d_small = index.scale %tmp_d_rows, %sz_tmp_d_small_s : index, offset -> offset
+  %tmp_d_small = buffer.alloca<global> align(256) %sz_tmp_d_small : buffer
   %sz_gdn_a_s = index.constant 192 : offset
   %sz_gdn_a = index.scale %T, %sz_gdn_a_s : index, offset -> offset
   %gdn_a = buffer.alloca<global> align(256) %sz_gdn_a : buffer
@@ -24106,9 +24111,9 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %sz_gdn_kn_s = index.constant 4096 : offset
   %sz_gdn_kn = index.scale %gdn_t_alloc, %sz_gdn_kn_s : index, offset -> offset
   %gdn_kn = buffer.alloca<global> align(256) %sz_gdn_kn : buffer
-  %sz_gdn_vn_s = index.constant 12288 : offset
-  %sz_gdn_vn = index.scale %gdn_t_alloc, %sz_gdn_vn_s : index, offset -> offset
-  %gdn_vn = buffer.alloca<global> align(256) %sz_gdn_vn : buffer
+  %sz_vn_small_s = index.constant 12288 : offset
+  %sz_vn_small = index.scale %vn_rows, %sz_vn_small_s : index, offset -> offset
+  %vn_small = buffer.alloca<global> align(256) %sz_vn_small : buffer
   %sz_gdn_wy_a_s = index.constant 98304 : offset
   %sz_gdn_wy_a = index.scale %gdn_nc_cap, %sz_gdn_wy_a_s : index, offset -> offset
   %gdn_wy_a = buffer.alloca<global> align(256) %sz_gdn_wy_a : buffer
@@ -24133,6 +24138,9 @@ command.def public @llm_advance() launch(%weights: buffer, %residual: buffer, %m
   %sz_partials_s = index.constant 7760 : offset
   %sz_partials = index.scale %head_n, %sz_partials_s : index, offset -> offset
   %partials = buffer.alloca<global> align(256) %sz_partials : buffer
+  %hc_up = scf.select %hc_share, %moe_dn, %hc_small : buffer
+  %gdn_vn = scf.select %hc_share, %moe_dn, %vn_small : buffer
+  %tmp_d = scf.select %hc_share, %hc_norm, %tmp_d_small : buffer
   %sz_moe_gc = index.constant 256 : offset
   %moe_gc = buffer.alloca<global> align(256) %sz_moe_gc : buffer
   %sz_qsa_spml = index.constant 24576 : offset
