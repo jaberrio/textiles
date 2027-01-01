@@ -119,7 +119,7 @@ def emit_w4_lin_prequant(lines, name_prefix: str, M: int, K: int, G: int, out_va
     lines.append("    scf.if %use_t4 {")
     if is_verify_dyn:
         lines.append(
-            f"      kernel.launch @agnes_w4_gemm_t4_dyn[%c_{m_t16}, %n_act_tok](%c_{M}, %c_{nkg}, %c_{ksteps}, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, {wq}, {wsc}, {out_var}) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<{wq_bytes}xi8>, view<{wsc_bytes}xi8>, buffer)"
+            f"      kernel.launch @agnes_w4_gemm_t4_dyn[%c_{m_t16}, %n_act_tok](%c_{M}, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, {wq}, {wsc}, {out_var}) : [index, buffer](index, index, buffer, buffer, buffer, buffer, buffer, view<{wq_bytes}xi8>, view<{wsc_bytes}xi8>, buffer)"
         )
     else:
         lines.append(
@@ -710,7 +710,7 @@ def emit_target_body(lines, is_verify: bool):
             lines.append(f"    kernel.launch @agnes_moe_w4_gemv[%c_80, %P](%P, %c_1280, %c_10, %c_16, %T, %b_false, %b_true, %route_ids, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_guc, %{lp}_gus, %moe_gu) : [index, index](index, index, index, index, index, i1, i1, buffer, buffer, buffer, buffer, view<838860800xi8>, view<13107200xi8>, buffer)")
         lines.append("    scf.if %use_t4 {")
         if is_verify:
-            lines.append(f"      kernel.launch @agnes_w4_gemm_t4_dyn[%c_80, %n_act_tok](%c_1280, %c_10, %c_16, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_shguc, %{lp}_shgus, %tmp_c) : [index, buffer](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<1638400xi8>, view<25600xi8>, buffer)")
+            lines.append(f"      kernel.launch @agnes_w4_gemm_t4_dyn[%c_80, %n_act_tok](%c_1280, %T, %act_tok_ids, %n_act_tok, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_shguc, %{lp}_shgus, %tmp_c) : [index, buffer](index, index, buffer, buffer, buffer, buffer, buffer, view<1638400xi8>, view<25600xi8>, buffer)")
         else:
             lines.append(f"      kernel.launch @agnes_w4_gemm_t4[%c_80, %T_t4](%c_1280, %c_10, %c_16, %T, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_shguc, %{lp}_shgus, %tmp_c) : [index, index](index, index, index, index, buffer, buffer, buffer, view<1638400xi8>, view<25600xi8>, buffer)")
         lines.append("    } else {")

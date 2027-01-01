@@ -1073,11 +1073,12 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_gemm_t4_dyn") @agnes_w4_gemm_t
   %c1 = index.constant 1 : index
   %th = index.constant 32 : index
   kernel.launch.config workgroups(%M_t16, %ny, %c1) workgroup_size(%th, %c1, %c1) : index
-} launch(%M_a: index, %nkg_a: index, %ksteps_a: index, %T_a: index, %act_toks_b: buffer, %n_act_b: buffer, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer, %wq_b: buffer, %wsc_b: buffer, %out_b: buffer) {
+} launch(%M_a: index, %T_a: index, %act_toks_b: buffer, %n_act_b: buffer, %xqh_b: buffer, %xql_b: buffer, %xsc_b: buffer, %wq_b: buffer, %wsc_b: buffer, %out_b: buffer) {
   %act_toks, %n_act_buf, %xqh, %xql, %xsc, %wq, %wsc, %out = buffer.assume.noalias %act_toks_b, %n_act_b, %xqh_b, %xql_b, %xsc_b, %wq_b, %wsc_b, %out_b : buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer
   %M = index.assume %M_a [range(%M_a, 64, 262144), multiple_of(%M_a, 64)] : index
-  %nkg = index.assume %nkg_a [range(%nkg_a, 1, 256)] : index
-  %ksteps = index.assume %ksteps_a [range(%ksteps_a, 8, 16), multiple_of(%ksteps_a, 8)] : index
+  // Dense verify uses K=2560, ten G=256 groups of sixteen K16 tiles.
+  %nkg = index.constant 10 : index
+  %ksteps = index.constant 16 : index
   %T = index.assume %T_a [range(%T_a, 1, 64)] : index
   %o0 = index.constant 0 : offset
   %c0 = index.constant 0 : index
@@ -1087,7 +1088,7 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_gemm_t4_dyn") @agnes_w4_gemm_t
   %c4 = index.constant 4 : index
   %c16 = index.constant 16 : index
   %n16 = index.div %M, %c16 : index
-  %half_ks = index.div %ksteps, %c2 : index
+  %half_ks = index.constant 8 : index
 
   %nv = buffer.view %n_act_buf[%o0] : buffer -> view<1xi32>
   %na32 = view.load %nv[0] : view<1xi32> -> i32
@@ -1155,7 +1156,7 @@ kernel.def target(@agnes_w4_w32) export("agnes_w4_gemm_t4_dyn") @agnes_w4_gemm_t
         %ah1 = %z1 : vector<1xi32>, %al1 = %z1 : vector<1xi32>,
         %ah2 = %z1 : vector<1xi32>, %al2 = %z1 : vector<1xi32>,
         %ah3 = %z1 : vector<1xi32>, %al3 = %z1 : vector<1xi32>
-    ) -> (vector<1xi32>, vector<1xi32>, vector<1xi32>, vector<1xi32>, vector<1xi32>, vector<1xi32>, vector<1xi32>, vector<1xi32>) {
+    ) -> (vector<1xi32>, vector<1xi32>, vector<1xi32>, vector<1xi32>, vector<1xi32>, vector<1xi32>, vector<1xi32>, vector<1xi32>) unroll {
       %ks = index.add %ks_start, %i : index
       %ks_b = index.assume %ks [lt(%ks, %ksteps)] : index
       %w2 = vector.load %vwq[%tile, %kg, %ks_b, %row16, %c0] : view<[%n16]x[%nkg]x[%ksteps]x16x2xi32> -> vector<2xi32>
