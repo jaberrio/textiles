@@ -879,6 +879,7 @@ kernel.def target(@agnes_w32) export("agnes_gdn_rmsnorm_gated") @agnes_gdn_rmsno
   kernel.return
 }
 
+
 // ---- 9A. QSA Q/K/idxQ zero-centered RMSNorm + YaRN RoPE-64 + paged Q8_0 KV & BF16 idxK store ----
 // Launch: workgroups = (31, T, 1), workgroup_size = (256, 1, 1)
 //   wg 0..23  = Q heads (256 dim + gate split)

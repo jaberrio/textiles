@@ -41,8 +41,11 @@ def emit_fp8_lin(lines, name_prefix: str, M: int, K: int, x_var: str, out_var: s
             assert rows_var == "%T" and x_var == "%tmp_a" and out_var == "%blk_out"
             lines.append("    scf.if %use_large_projection {")
             lines.append(f"      kernel.launch @agnes_tile_w[%c_24, %c_160](%c_2560, %c_6144, {cw}, {sw}, %tmp_b) : [index, index](index, index, view<{c_bytes}xi8>, view<{s_bytes}xi8>, buffer)")
-            lines.append(f"      kernel.launch @agnes_tile_x[%c_24, %T_t16](%T, %c_6144, %tmp_a, {sw}, %tmp_c) : [index, index](index, index, buffer, view<{s_bytes}xi8>, buffer)")
-            lines.append(f"      kernel.launch @agnes_block_gemm[%c_40, %T_t64](%c_2560, %c_6144, %T, %tmp_c, %tmp_b, {sw}, %blk_out) : [index, index](index, index, index, buffer, buffer, view<{s_bytes}xi8>, buffer)")
+            x_block = "%tmp_a"
+            if not name_prefix.endswith(".gdn.out"):
+                x_block = "%tmp_c"
+                lines.append(f"      kernel.launch @agnes_tile_x[%c_24, %T_t16](%T, %c_6144, %tmp_a, {sw}, %tmp_c) : [index, index](index, index, buffer, view<{s_bytes}xi8>, buffer)")
+            lines.append(f"      kernel.launch @agnes_block_gemm[%c_40, %T_t64](%c_2560, %c_6144, %T, {x_block}, %tmp_b, {sw}, %blk_out) : [index, index](index, index, index, buffer, buffer, view<{s_bytes}xi8>, buffer)")
             lines.append("    } else {")
         lines.append(
             f"    kernel.launch @agnes_fp8_blk64_wmma_fast[%c_{m_t128}, {t_t64_var}](%c_{M}, %c_{K}, {rows_var}, {x_var}, {cw}, {sw}, {out_var}) : [index, index](index, index, index, buffer, view<{c_bytes}xi8>, view<{s_bytes}xi8>, buffer)"
@@ -285,6 +288,7 @@ def emit_target_body(lines, is_verify: bool):
     lines.append("  %use_wmma = index.cmp uge, %T, %c_16 : index")
     if not is_verify:
         lines.append("  %use_large_projection = index.cmp uge, %T, %c_1024 : index")
+        lines.append("  %regular_z = index.cmp ult, %T, %c_1024 : index")
     lines.append("  %use_moe_wmma = index.cmp uge, %T, %c_64 : index")
     lines.append("  %T_p3 = index.add %T, %c_3 : index")
     lines.append("  %T_t4 = index.div %T_p3, %c_4 : index")
@@ -477,7 +481,14 @@ def emit_target_body(lines, is_verify: bool):
         if l not in QSA_LAYERS:
             emit_w4_quant_g256(lines, "%blk_in", prefill_is_a8=False)
             emit_w4_lin_prequant(lines, f"{wp}.gdn.qkv", 10240, 2560, 256, "%tmp_a", prefill_is_a8=False, tag=f"{lp}_gqkv", is_verify_dyn=is_verify)
+            z_start = len(lines)
             emit_w4_lin_prequant(lines, f"{wp}.gdn.z", 6144, 2560, 256, "%tmp_c", prefill_is_a8=False, tag=f"{lp}_gz", is_verify_dyn=is_verify)
+            if not is_verify:
+                # Bind both weights for both branches. For large prefill the W4
+                # inputs stay live through recurrence and Z is computed below.
+                assert all("command.parameter" in x for x in lines[z_start:z_start+2])
+                lines.insert(z_start+2, "  scf.if %regular_z {")
+                lines.append("  }")
             emit_bf16_lin(lines, f"{wp}.gdn.a", 48, 2560, "%blk_in", "%gdn_a", "%T", f"{lp}_ga", grouped_gate=not is_verify)
             emit_bf16_lin(lines, f"{wp}.gdn.b", 48, 2560, "%blk_in", "%gdn_b", "%T", f"{lp}_gb", grouped_gate=not is_verify)
             lines.append(f'  %{lp}_gcw = command.parameter %weights, "{wp}.gdn.conv1d" : view<163840xi8>')
@@ -496,7 +507,13 @@ def emit_target_body(lines, is_verify: bool):
                 lines.append(f"    kernel.launch @agnes_gdn_conv1d_silu[%S](%T, %S, %c_{gdn_idx}, %metadata, %origins, %arena, %tmp_a, %{lp}_gcw, %tmp_b) : [index](index, index, index, buffer, buffer, buffer, buffer, view<163840xi8>, buffer)")
                 lines.append(f"    kernel.launch @agnes_gdn_delta_span[%S](%T, %S, %c_{gdn_idx}, %metadata, %origins, %arena, %tmp_b, %gdn_a, %gdn_b, %{lp}_gal, %{lp}_gdt, %tmp_d) : [index](index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, view<192xi8>, view<192xi8>, buffer)")
                 lines.append("  }")
+            if not is_verify:
+                lines.append("  scf.if %use_large_projection {")
+                lines.append(f"    kernel.launch @agnes_gdn_z_activated[%c_48, %T_t64](%c_6144, %c_10, %c_16, %T, %T_pad, %b_false, %w4_xqh, %w4_xql, %w4_xsc, %{lp}_gz_wq, %{lp}_gz_wsc, %tmp_a, %tmp_d, %{lp}_gnw, %desc) : [index, index](index, index, index, index, index, i1, buffer, buffer, buffer, view<7864320xi8>, view<122880xi8>, buffer, buffer, view<512xi8>, buffer)")
+                lines.append("  } else {")
             lines.append(f"  kernel.launch @agnes_gdn_rmsnorm_gated[%T](%T, %desc, %tmp_d, %tmp_c, %{lp}_gnw, %tmp_a) : [index](index, buffer, buffer, buffer, view<512xi8>, buffer)")
+            if not is_verify:
+                lines.append("  }")
             emit_fp8_lin(lines, f"{wp}.gdn.out", 2560, 6144, "%tmp_a", "%blk_out", "%T", "%use_wmma", "%T_t64", f"{lp}_gout", is_verify_dyn=is_verify)
             gdn_idx += 1
         else:
