@@ -223,14 +223,14 @@
     }
   ],
   "loom_version": "0.3.0",
-  "tested_with": "halogen-flash-server 0.27.1, stock pool, 4 KV slots, context 131072, prefill 32768. Default depth 3 and optional Dyluhn depth 7, BetterBench 26.12.2.2 --quick C1 (40/40 each), synchronized C1/C2/C4, cold 2K through 64K, 33048-token retrieval, image and text follow-ups. GPU selector, dense and routed verification checks. Dyluhn vs default matched 14/15 greedy cold replies. IFEval subset twice, Dyluhn 7/8 and 6/8 vs default 7/8 and 8/8. Default also tested at 2 slots, near 128K and across disk restart. No 20-pass run.",
+  "tested_with": "halogen-flash-server 0.27.1, stock pool, 4 slots, context 131072, prefill 32768. Optional Dyluhn depth 7, BetterBench 26.12.2.2 (160/160 decode, 40/40 prefill, 144/144 C1/C2/C4). Also tested 2 slots, images, cold 2K to 64K prompts, 33048-token retrieval, 32768 and 130944-token decode, disk restart, GPU history, split and draft checks. Greedy replies matched archived stock on 13/15 fixed prompts. Repeating an uncached 32768-token prompt gave different text. No full IFEval or paired 20-pass baseline.",
   "reported": {
-    "commit": "622196f4c501fc5818e926e8c2a3aacab72ff479",
-    "date": "2027-01-01",
+    "commit": "d6979a0233e94fa33d2d2cd33fc80beae5b5afc4",
+    "date": "2027-01-02",
     "halogen_version": "0.27.1",
     "machine": "ASUS ROG Flow Z13, Ryzen AI MAX+ 395, Radeon 8060S (gfx1151), 128 GB",
     "power_limit_w": 70,
-    "method": "PR #73 optional Dyluhn profile (packing/prepare_dyluhn.py), draft depth 7, 4 slots, 131072 context, prefill 32768, StrideKV s=4. Measured 48b132f plus tests and docs only. Three cold prompts (32945, 33006 and 33009 tokens, rounded mean length, pooled engine time). Weighted C1 BetterBench 26.12.2.2 --quick, five measurements per category. C4 median of three synchronized groups, up to 80 tokens per client, excluding first tokens. The depth-3 default was faster at C4. Output quality equivalence remains unverified.",
+    "method": "PR #73 optional Dyluhn profile (packing/prepare_dyluhn.py), seven proposals, four slots, 131072 context, StrideKV s=4. Cold prefill over 32945, 33006 and 33009 tokens, rounded mean length and pooled engine time. BetterBench 26.12.2.2, high reasoning, 20 runs per category for weighted single-stream decode. C4 counts all generated tokens across 48 requests divided by group wall time including prefill. BetterBench reused 277 prefix tokens per request. Quality equivalence remains unverified.",
     "weights": {
       "variant": "w4-n16k16-dyluhn-w4fp8-d7",
       "sources": [
@@ -246,14 +246,14 @@
     },
     "prefill": {
       "prompt_tokens": 32987,
-      "tokens_per_s": 1770.3
+      "tokens_per_s": 1791.3
     },
     "decode": {
-      "tokens_per_s": 41.52
+      "tokens_per_s": 39.41
     },
     "decode_many": {
       "streams": 4,
-      "tokens_per_s": 55.58
+      "tokens_per_s": 42.49
     }
   }
 }

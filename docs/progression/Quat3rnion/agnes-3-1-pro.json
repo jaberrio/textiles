@@ -3,8 +3,8 @@
   "hardware": ["AMD Strix Halo", "gfx1151"],
   "charts": {
     "decode-c1": {
-      "title": "Optional Dyluhn drafting reaches 41.52 tokens per second",
-      "subtitle": "Weighted BetterBench quick decode on a 70 W Z13. The default reaches 37.45 tok/s. The seven-proposal profile reaches 41.52.",
+      "title": "Dyluhn scores 39.41 tokens per second over 20 passes",
+      "subtitle": "Weighted BetterBench decode on a 70 W Z13 with seven proposals. The earlier five-pass run scored 41.52 tok/s.",
       "metric": "Single-stream decode",
       "unit": "tokens per second",
       "milestones": [
@@ -15,18 +15,18 @@
         {"value": 27.03, "date": "2026-12-31", "author": "Quat3rnion", "label": "BF16 DFlash2 + t4 (d=3)", "stage": "DFlash2 BF16"},
         {"value": 29.61, "date": "2026-12-31", "pr": 70, "author": "Quat3rnion", "label": "DSpark + W4/FP8 DFlash2 (d=3)", "stage": "DSpark + W4/FP8"},
         {"value": 37.45, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "FP8 + W4 verification, draft ranking", "stage": "Z13 70 W, weighted quick"},
-        {"value": 41.52, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "Optional Dyluhn DFlash2", "stage": "Z13 70 W, depth 7"}
+        {"value": 39.41, "date": "2027-01-02", "pr": 73, "author": "jaberrio", "label": "Optional Dyluhn DFlash2", "stage": "Z13 70 W, 20 passes"}
       ],
       "callouts": [
-        {"title": "Single-stream trade-off", "text": "The seven-proposal profile scored 41.52 tok/s with one stream. At four streams the default led 61.11 to 55.58 tok/s.", "width": 440}
+        {"title": "Reasoning counts toward throughput", "text": "All 160 requests returned tokens. On 104 requests, generation reached the token limit during reasoning.", "width": 440}
       ],
       "footer": [
         "Through #70, dense prose (256 tokens, T=0) on Frame at 100 W. #73 uses a ROG Flow Z13 at 70 W.",
-        "#73 used five runs per category, high reasoning and four slots. The last point switches from the default head to Dyluhn."
+        "#73 used high reasoning and four slots. The default ran five passes per category and Dyluhn ran 20."
       ]
     },
     "decode": {
-      "title": "Four concurrent requests reach 61.11 tokens per second",
+      "title": "The default drafter reached 61.11 tok/s on short requests",
       "subtitle": "On the same Z13, aggregate decode rose from 57.24 to 61.11 tok/s over three synchronized groups.",
       "metric": "Aggregate decode",
       "unit": "tokens per second",
@@ -40,7 +40,7 @@
         {"value": 61.11, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "W4 and FP8 verification", "stage": "Z13 70 W, four clients"}
       ],
       "callouts": [
-        {"title": "Four clients on the stock pool", "text": "Across three groups, all 12 requests completed with 960 generated tokens in total. These are short, synchronized requests.", "width": 440}
+        {"title": "Separate Dyluhn throughput test", "text": "BetterBench measured 42.49 tok/s across 48 requests including prefill. The chart uses short decode-only trials.", "width": 440}
       ],
       "footer": [
         "Through #71, four clients with 192 tokens each on Frame at 100 W. #73 uses a ROG Flow Z13 at 70 W.",
@@ -48,7 +48,7 @@
       ]
     },
     "prefill": {
-      "title": "Cold 32K prefill reaches 1,807 tokens per second",
+      "title": "The default drafter reached 1,807 tok/s on cold 32K prefill",
       "subtitle": "On a 70 W ROG Flow Z13, fused kernels and overlapping PLE reads raised throughput from 1,019 to 1,807 tok/s on matched prompts.",
       "metric": "Prefill at 32K",
       "unit": "tokens per second",
@@ -61,7 +61,7 @@
         {"value": 1807.1, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "32K chunks + PLE overlap", "stage": "Z13 70 W, 32K chunks"}
       ],
       "callouts": [
-        {"title": "First text in 18.30 seconds", "text": "The same three prompts averaged 32.41 seconds before the change. The wider prefill path needs more shared memory.", "width": 440}
+        {"title": "Dyluhn on the same three prompts", "text": "The seven-proposal profile processed 1,791.3 tok/s with an average of 18.46 seconds to first text.", "width": 440}
       ],
       "footer": [
         "#71 used a 42,607-token needle prompt on Frame at 100 W. The latest stage uses a 70 W ROG Flow Z13.",
