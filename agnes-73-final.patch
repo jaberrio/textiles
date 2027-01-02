@@ -1,0 +1,707 @@
+diff --git a/docs/progression/Quat3rnion/agnes-3-1-pro.json b/docs/progression/Quat3rnion/agnes-3-1-pro.json
+index 75784af..310ccc8 100644
+--- a/docs/progression/Quat3rnion/agnes-3-1-pro.json
++++ b/docs/progression/Quat3rnion/agnes-3-1-pro.json
+@@ -3,8 +3,8 @@
+   "hardware": ["AMD Strix Halo", "gfx1151"],
+   "charts": {
+     "decode-c1": {
+-      "title": "Optional Dyluhn drafting reaches 41.52 tokens per second",
+-      "subtitle": "Weighted BetterBench quick decode on a 70 W Z13. The default reaches 37.45 tok/s. The seven-proposal profile reaches 41.52.",
++      "title": "Dyluhn scores 39.41 tokens per second over 20 passes",
++      "subtitle": "Weighted BetterBench decode on a 70 W Z13 with seven proposals. The earlier five-pass run scored 41.52 tok/s.",
+       "metric": "Single-stream decode",
+       "unit": "tokens per second",
+       "milestones": [
+@@ -15,18 +15,18 @@
+         {"value": 27.03, "date": "2026-12-31", "author": "Quat3rnion", "label": "BF16 DFlash2 + t4 (d=3)", "stage": "DFlash2 BF16"},
+         {"value": 29.61, "date": "2026-12-31", "pr": 70, "author": "Quat3rnion", "label": "DSpark + W4/FP8 DFlash2 (d=3)", "stage": "DSpark + W4/FP8"},
+         {"value": 37.45, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "FP8 + W4 verification, draft ranking", "stage": "Z13 70 W, weighted quick"},
+-        {"value": 41.52, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "Optional Dyluhn DFlash2", "stage": "Z13 70 W, depth 7"}
++        {"value": 39.41, "date": "2027-01-02", "pr": 73, "author": "jaberrio", "label": "Optional Dyluhn DFlash2", "stage": "Z13 70 W, 20 passes"}
+       ],
+       "callouts": [
+-        {"title": "Single-stream trade-off", "text": "The seven-proposal profile scored 41.52 tok/s with one stream. At four streams the default led 61.11 to 55.58 tok/s.", "width": 440}
++        {"title": "Reasoning counts toward throughput", "text": "All 160 requests returned tokens. On 104 requests, generation reached the token limit during reasoning.", "width": 440}
+       ],
+       "footer": [
+         "Through #70, dense prose (256 tokens, T=0) on Frame at 100 W. #73 uses a ROG Flow Z13 at 70 W.",
+-        "#73 used five runs per category, high reasoning and four slots. The last point switches from the default head to Dyluhn."
++        "#73 used high reasoning and four slots. The default ran five passes per category and Dyluhn ran 20."
+       ]
+     },
+     "decode": {
+-      "title": "Four concurrent requests reach 61.11 tokens per second",
++      "title": "The default drafter reached 61.11 tok/s on short requests",
+       "subtitle": "On the same Z13, aggregate decode rose from 57.24 to 61.11 tok/s over three synchronized groups.",
+       "metric": "Aggregate decode",
+       "unit": "tokens per second",
+@@ -40,7 +40,7 @@
+         {"value": 61.11, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "W4 and FP8 verification", "stage": "Z13 70 W, four clients"}
+       ],
+       "callouts": [
+-        {"title": "Four clients on the stock pool", "text": "Across three groups, all 12 requests completed with 960 generated tokens in total. These are short, synchronized requests.", "width": 440}
++        {"title": "Separate Dyluhn throughput test", "text": "BetterBench measured 42.49 tok/s across 48 requests including prefill. The chart uses short decode-only trials.", "width": 440}
+       ],
+       "footer": [
+         "Through #71, four clients with 192 tokens each on Frame at 100 W. #73 uses a ROG Flow Z13 at 70 W.",
+@@ -48,7 +48,7 @@
+       ]
+     },
+     "prefill": {
+-      "title": "Cold 32K prefill reaches 1,807 tokens per second",
++      "title": "The default drafter reached 1,807 tok/s on cold 32K prefill",
+       "subtitle": "On a 70 W ROG Flow Z13, fused kernels and overlapping PLE reads raised throughput from 1,019 to 1,807 tok/s on matched prompts.",
+       "metric": "Prefill at 32K",
+       "unit": "tokens per second",
+@@ -61,7 +61,7 @@
+         {"value": 1807.1, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "32K chunks + PLE overlap", "stage": "Z13 70 W, 32K chunks"}
+       ],
+       "callouts": [
+-        {"title": "First text in 18.30 seconds", "text": "The same three prompts averaged 32.41 seconds before the change. The wider prefill path needs more shared memory.", "width": 440}
++        {"title": "Dyluhn on the same three prompts", "text": "The seven-proposal profile processed 1,791.3 tok/s with an average of 18.46 seconds to first text.", "width": 440}
+       ],
+       "footer": [
+         "#71 used a 42,607-token needle prompt on Frame at 100 W. The latest stage uses a 70 W ROG Flow Z13.",
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/README.md b/programs/Quat3rnion/agnes-3-1-pro/README.md
+index f830c25..62bf351 100644
+--- a/programs/Quat3rnion/agnes-3-1-pro/README.md
++++ b/programs/Quat3rnion/agnes-3-1-pro/README.md
+@@ -38,7 +38,7 @@ Leaves **+42.19 GB** free in stock Halogen's `110,000,000,000`-byte pool from a
+ 
+ ## Measured Performance & Live Quality Gate (`gfx1151`, `halogen-flash-server:0.27.1`)
+ 
+-On a 70 W ROG Flow Z13, the default 32K prefill path reached **1,807.1 tok/s** over three uncached prompts. [PR #73](https://github.com/peonist-ai/textiles/pull/73) includes the matched baseline, memory cost and preliminary BetterBench `--quick` results. The measurements below cover the earlier 4K path.
++On a 70 W ROG Flow Z13, [PR #73](https://github.com/peonist-ai/textiles/pull/73) with the optional seven-proposal Dyluhn drafter reached **1,791.3 tok/s** over three uncached 32K prompts. BetterBench measured **39.41 tok/s** weighted single-stream decode over 20 passes and **42.49 tok/s** total with four streams. The results below cover the earlier 4K path.
+ 
+ - **Live GPU Quality Gate vs Exact 56-Layer PyTorch BF16 Reference (`HALOGEN_LOOM_LOGPROBS=1`, opt-in; default `llm.logits = false`):**
+   - Held-out prose/code/math (`413` steps): `PPL 2.4858 -> 2.4748` (**`ΔPPL = -0.443%`**), **Top-1 `92.74%`**, **Top-5 `99.52%`**, top-16 KL median **`0.01270`** / mean **`0.07716`** / p95 **`0.32300`**.
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/packing/kernels/agnes_gdn_prefill.loom b/programs/Quat3rnion/agnes-3-1-pro/packing/kernels/agnes_gdn_prefill.loom
+index 3c4adc8..270d3bf 100644
+--- a/programs/Quat3rnion/agnes-3-1-pro/packing/kernels/agnes_gdn_prefill.loom
++++ b/programs/Quat3rnion/agnes-3-1-pro/packing/kernels/agnes_gdn_prefill.loom
+@@ -3,7 +3,7 @@
+ // Three-stage MALL-resident pipeline replacing sequential O(L) scalar conv1d + recurrent delta at T >= 16:
+ //   1. @agnes_gdn_conv1d_norm_prefill (workgroups = 80 x T_t32 x S):
+ //      - Token-parallel 4-tap depthwise Conv1d + SiLU + fused Q/K L2-norm -> f16 (qn, kn, vn).
+-//      - Updates final 3-row conv_state[3, 10240] f32 on last tile (bit-exact with @agnes_gdn_conv1d_silu).
++//      - The first tile reads and updates the 3-row convolution history for its channels.
+ //   2. @agnes_gdn_wy_prep32 (workgroups = 48 x T_t32 x S, 100% parallel across all chunks & heads):
+ //      - Computes G[0..31], exp(G[0..31]), beta[0..31], exp(G_end - G[0..31]) -> g_out[T_t32, 48, 128] f32 (1.5 MB).
+ //      - Computes KK^T & QK^T via FP16 WMMA, exact FP32 A = (I + M)^{-1} -> a_out & l_out (6.3 MB each, 100% MALL-resident!).
+@@ -13,6 +13,37 @@
+ 
+ amdgpu.target<gfx11-generic> @agnes_gdn_pf_w32 {subgroup_size = 32}
+ 
++// Only the workgroup that consumed the old history can replace it. Other
++// tiles may execute first. For a longer span, read its last three live
++// inputs directly. For a short span, the loop also carries the old rows.
++func.def inline @agnes_gdn_save_history(%arena: buffer, %st: offset, %ch: index, %x_b: buffer, %T: index, %beg: index, %L: index, %complete: i1, %f0: f32, %f1: f32, %f2: f32) {
++  %a, %b, %c = scf.if %complete -> (f32, f32, f32) {
++    scf.yield %f0, %f1, %f2 : f32, f32, f32
++  } else {
++    %end = index.add %beg, %L : index
++    %c1 = index.constant 1 : index
++    %c2 = index.constant 2 : index
++    %c3 = index.constant 3 : index
++    %p3 = index.sub %end, %c3 : index
++    %p2 = index.sub %end, %c2 : index
++    %p1 = index.sub %end, %c1 : index
++    %i3 = index.assume %p3 [lt(%p3, %T)] : index
++    %i2 = index.assume %p2 [lt(%p2, %T)] : index
++    %i1 = index.assume %p1 [lt(%p1, %T)] : index
++    %o0 = index.constant 0 : offset
++    %x = buffer.view %x_b[%o0] : buffer -> view<[%T]x10240xf32>
++    %v0 = view.load %x[%i3, %ch] : view<[%T]x10240xf32> -> f32
++    %v1 = view.load %x[%i2, %ch] : view<[%T]x10240xf32> -> f32
++    %v2 = view.load %x[%i1, %ch] : view<[%T]x10240xf32> -> f32
++    scf.yield %v0, %v1, %v2 : f32, f32, f32
++  }
++  %sv = buffer.view %arena[%st] : buffer -> view<3x10240xf32>
++  view.store %a, %sv[0, %ch] : f32, view<3x10240xf32>
++  view.store %b, %sv[1, %ch] : f32, view<3x10240xf32>
++  view.store %c, %sv[2, %ch] : f32, view<3x10240xf32>
++  func.return
++}
++
+ // ---- 2A. Token-parallel Conv1d + SiLU + fused Q/K L2-norm -> f16 outputs ----
+ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv1d_norm_prefill") @agnes_gdn_conv1d_norm_prefill(%T_t32: index, %S: index) {
+   %c80 = index.constant 80 : index
+@@ -155,10 +186,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv1d_norm_prefill") @ag
+         }
+         scf.yield %s1, %s2, %x : f32, f32, f32
+       }
+-      scf.if %is_last_tile {
+-        view.store %f0, %sv[0, %ch] : f32, view<3x10240xf32>
+-        view.store %f1, %sv[1, %ch] : f32, view<3x10240xf32>
+-        view.store %f2, %sv[2, %ch] : f32, view<3x10240xf32>
++      scf.if %is_t0 {
++        func.call @agnes_gdn_save_history(%arena, %st_off, %ch, %x_b, %T, %beg, %L, %is_last_tile, %f0, %f1, %f2) : (buffer, offset, index, buffer, index, index, index, i1, f32, f32, f32)
+       }
+     }
+   }
+@@ -1071,27 +1100,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv_boundary") @agnes_gd
+         }
+         scf.yield %s1, %s2, %x : f32, f32, f32
+       }
+-      scf.if %full {
+-        scf.if %is_t0 {
+-          %p3 = index.sub %T, %c3 : index
+-          %p2t = index.sub %T, %c2 : index
+-          %p1t = index.sub %T, %c1 : index
+-          %p3b = index.assume %p3 [lt(%p3, %T)] : index
+-          %p2b = index.assume %p2t [lt(%p2t, %T)] : index
+-          %p1b = index.assume %p1t [lt(%p1t, %T)] : index
+-          %tail0 = view.load %xv[%p3b, %ch] : view<[%T]x10240xf32> -> f32
+-          %tail1 = view.load %xv[%p2b, %ch] : view<[%T]x10240xf32> -> f32
+-          %tail2 = view.load %xv[%p1b, %ch] : view<[%T]x10240xf32> -> f32
+-          view.store %tail0, %sv[0, %ch] : f32, view<3x10240xf32>
+-          view.store %tail1, %sv[1, %ch] : f32, view<3x10240xf32>
+-          view.store %tail2, %sv[2, %ch] : f32, view<3x10240xf32>
+-        }
+-      } else {
+-      scf.if %is_last_tile {
+-        view.store %f0, %sv[0, %ch] : f32, view<3x10240xf32>
+-        view.store %f1, %sv[1, %ch] : f32, view<3x10240xf32>
+-        view.store %f2, %sv[2, %ch] : f32, view<3x10240xf32>
+-      }
++      scf.if %is_t0 {
++        func.call @agnes_gdn_save_history(%arena, %st_off, %ch, %x_b, %T, %beg, %L, %is_last_tile, %f0, %f1, %f2) : (buffer, offset, index, buffer, index, index, index, i1, f32, f32, f32)
+       }
+     }
+   }
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/packing/test_gdn_history.py b/programs/Quat3rnion/agnes-3-1-pro/packing/test_gdn_history.py
+new file mode 100644
+index 0000000..3716c55
+--- /dev/null
++++ b/programs/Quat3rnion/agnes-3-1-pro/packing/test_gdn_history.py
+@@ -0,0 +1,106 @@
++"""Run later convolution tiles before tile zero to expose unordered history writes.
++
++Run python3 packing/test_gdn_history.py with NumPy and loom-test on PATH.
++"""
++import json
++from pathlib import Path
++import subprocess
++import tempfile
++
++import numpy as np
++
++
++def case(work, name, kernel, capacity, spans):
++    lines = [f"check.case public @{name} {{"]
++    types = {}
++
++    def bind(key, data, dtype):
++        file = f"{name}_{key}.npy"
++        np.save(work / file, data.ravel())
++        types[key] = f"tensor<{data.size}x{dtype}>"
++        lines.append(f'  %{key} = check.file.read.npy path("{file}") : {types[key]}')
++
++    for key, value in (("t", capacity), ("s", len(spans)), ("layer", 0),
++                       ("one", 1), ("later", capacity // 32 - 1)):
++        types[key] = "index"
++        lines.append(f"  %{key} = check.literal value({value}) : index")
++
++    # Select the oldest tap. On these positive inputs SiLU rounds to x in f16.
++    w = np.zeros((10240, 4), np.float32)
++    w[:, 0] = 1
++    x = np.broadcast_to(np.arange(capacity, dtype=np.float32)[:, None] + 128, (capacity, 10240))
++    old = np.broadcast_to(np.arange(12, dtype=np.float32).reshape(4, 3, 1) + 32, (4, 3, 10240))
++    state = old.copy()
++    values = np.zeros((capacity, 6144), np.float16)
++    origins = np.zeros((4, 5), np.int64)
++    meta = [len(spans), 0, 0, sum(n for n, _ in spans)]
++    start = 0
++    for slot, (n, pos) in enumerate(spans):
++        owner = 3 - slot
++        origins[slot, 1] = owner * state[0].nbytes
++        meta.extend([n, pos, 0, slot, start, 0, 0, 0, 0])
++        history = old[owner] if pos else np.zeros_like(old[owner])
++        seq = np.concatenate((history, x[start:start + n]))
++        state[owner] = seq[-3:]
++        # The full-span boundary kernel only produces the first three rows per 64.
++        ids = np.arange(n)
++        if kernel.endswith("boundary") and n == capacity:
++            ids = ids[ids % 64 < 3]
++        values[start + ids] = seq[ids, 4096:]
++        start += n
++    assert start <= capacity
++    bind("meta", np.array(meta, np.int32), "i32")
++    bind("origins", origins, "i64")
++    bind("state", old, "f32")
++    bind("x", x, "f32")
++    bind("w", w, "f32")
++    bind("expected", state, "f32")
++    bind("values", values, "f16")
++    for key, width in (("q", 2048), ("k", 2048), ("v", 6144)):
++        types[key] = f"tensor<{capacity * width}xf16>"
++        lines.append(f"  %{key} = check.generate.fill value(0.0) : {types[key]}")
++    args = "t s layer meta origins state x w q k v".split()
++    params = ", ".join("%" + k for k in args)
++    signature = ", ".join(types[k] for k in args)
++    lines.append("  kernel.launch.serial {")
++    for op, grid in ((kernel + "_later", "later"), (kernel, "one")):
++        lines.append(f"    kernel.launch @{op}[%{grid}, %s]({params}) : [index, index]({signature})")
++    lines.append("  }")
++    for key, want in (("state", "expected"), ("v", "values")):
++        lines.append(f"  check.expect.bitwise actual(%{key}) expected(%{want}) : {types[key]}")
++    return "\n".join(lines + ["  check.return", "}"])
++
++
++def main():
++    src = Path(__file__).with_name("kernels").joinpath("agnes_gdn_prefill.loom").read_text()
++    parts = [src.split("kernel.def ", 1)[0]]
++    generic, boundary = "agnes_gdn_conv1d_norm_prefill", "agnes_gdn_conv_boundary"
++    for name in (generic, boundary):
++        body = next(k for k in src.split("kernel.def ") if f'export("{name}")' in k.splitlines()[0])
++        body = "kernel.def " + body.split("\n}\n", 1)[0] + "\n}"
++        tile = "%tb = kernel.workgroup.id<y> : index"
++        assert body.count(tile) == 1
++        # Split the grid into two serial launches. Only the Y origin changes.
++        later = "%raw_y = kernel.workgroup.id<y> : index\n  %tb = index.add %raw_y, %c1 : index"
++        parts.extend([body, body.replace(name, name + "_later").replace(tile, later)])
++    with tempfile.TemporaryDirectory() as tmp:
++        work = Path(tmp)
++        parts.extend([
++            case(work, "packed", generic, 128, [(1, 12), (2, 0), (33, 81), (68, 13)]),
++            case(work, "tail", generic, 256, [(129, 1920)]),
++            case(work, "partial", boundary, 1024, [(896, 37)]),
++            case(work, "full", boundary, 1024, [(1024, 11)]),
++        ])
++        (work / "history.loom").write_text("\n\n".join(parts) + "\n")
++        run = subprocess.run(["loom-test", "history.loom", "--device=amdgpu", "--target=amdgpu:gfx1151"],
++                             cwd=work, capture_output=True, text=True)
++        if run.returncode:
++            raise SystemExit(run.stderr or run.stdout)
++        samples = json.loads(run.stdout)["samples"]
++        assert len(samples) == 4 and all(s["passed"] and s["expectations"]["passed_count"] == 2
++                                        for s in samples), samples
++        print("4 GDN history and output checks passed with tile zero scheduled last")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/packing/test_prefill_split.py b/programs/Quat3rnion/agnes-3-1-pro/packing/test_prefill_split.py
+index d9177ad..2d4e91e 100644
+--- a/programs/Quat3rnion/agnes-3-1-pro/packing/test_prefill_split.py
++++ b/programs/Quat3rnion/agnes-3-1-pro/packing/test_prefill_split.py
+@@ -36,7 +36,14 @@ def split_case(work, n, stop):
+         bind("unused", np.array([13]))
+         args.append("unused")
+ 
+-    prefix = 2048 if wide else n - n % 4096
++    if wide:
++        prefix = 2048
++    elif 0 < n % 4096 <= 32:
++        prefix = n - n % 4096
++    else:
++        prefix = 30720 if n > 30720 else 1 << (n.bit_length() - 1)
++        if n - prefix < 128:
++            prefix -= 128
+     if stop == 0:
+         meta[3:5] = prefix
+     if stages[stop] in ("edge_tail", "pipe_shift"):
+@@ -164,7 +171,10 @@ def main():
+     check_hc_scratch(graph)
+     with tempfile.TemporaryDirectory() as tmp:
+         work = Path(tmp)
+-        cases = [split_case(work, n, stop) for n in (4097, 4098, 8224, 28704, 32768)
++        lengths = (1025, 1151, 1152, 1280, 2049, 2064, 2081, 2337, 3072, 4097, 4098, 4129,
++                   6144, 8224, 8444, 11327, 12288, 12289, 16574, 20736, 24576,
++                   24608, 28704, 30721, 30847, 30848, 32562, 32767, 32768)
++        cases = [split_case(work, n, stop) for n in lengths
+                  for stop in range(4 if n == 32768 else 3)]
+         # Use just the kernels under test so no runtime services are needed.
+         cases += [warm_case(work, sizes) for sizes in (
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/program/control.loom b/programs/Quat3rnion/agnes-3-1-pro/program/control.loom
+index 9fd37c8..348a60b 100644
+--- a/programs/Quat3rnion/agnes-3-1-pro/program/control.loom
++++ b/programs/Quat3rnion/agnes-3-1-pro/program/control.loom
+@@ -1904,16 +1904,42 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
+   %bytes = view.load %tr[1, 4] : view<2x5xi64> -> i64
+   %four = scalar.constant 4 : i64
+   %len = scalar.divui %bytes, %four : i64
+-  %k4095 = scalar.constant 4095 : i64
+-  %k4096 = scalar.constant 4096 : i64
+-  %k32 = scalar.constant 32 : i64
+   %zero = scalar.constant 0 : i64
++  %one64 = scalar.constant 1 : i64
++  %two64 = scalar.constant 2 : i64
++  %bits = scalar.constant 63 : i64
++  %k32 = scalar.constant 32 : i64
++  %k1024 = scalar.constant 1024 : i64
++  %k4095 = scalar.constant 4095 : i64
++  %k24576 = scalar.constant 24576 : i64
++  %k30720 = scalar.constant 30720 : i64
++  %whole = scalar.constant 32768 : i64
+   %c0 = scalar.constant 0 : i32
+   %c1 = scalar.constant 1 : i32
+-  %tail = scalar.andi %len, %k4095 : i64
+-  %long = scalar.cmpi ugt, %len, %k4096 : i64
+-  %tiny = scalar.cmpi ule, %tail, %k32 : i64
+-  %nonzero = scalar.cmpi ne, %tail, %zero : i64
++  // Keep the original short suffix after any whole number of 4K chunks.
++  // Otherwise use the preceding power of two or the 30K pipeline size.
++  // As in agnes_edge_head_kernel, shift a full tile into a tiny tail to keep
++  // it on the prefill path. Padding a few live rows alone isn't enough.
++  %rem4 = scalar.andi %len, %k4095 : i64
++  %partial4 = scalar.cmpi ne, %rem4, %zero : i64
++  %tiny4 = scalar.cmpi ule, %rem4, %k32 : i64
++  %legacy = scalar.andi %partial4, %tiny4 : i1
++  %safe_len = scalar.maxui %len, %one64 : i64
++  %leading = scalar.ctlzi %safe_len : i64
++  %shift = scalar.subi %bits, %leading : i64
++  %power = scalar.shli %one64, %shift : i64
++  %over30 = scalar.cmpi ugt, %len, %k30720 : i64
++  %prefix_rows = scf.select %over30, %k30720, %power : i64
++  %overrun = scalar.subi %len, %prefix_rows : i64
++  %tile = scalar.constant 128 : i64
++  %tiny = scalar.cmpi ult, %overrun, %tile : i64
++  %longer = scalar.addi %overrun, %tile : i64
++  %regular = scf.select %tiny, %longer, %overrun : i64
++  %tail = scf.select %legacy, %rem4, %regular : i64
++  %threshold = scalar.divui %prefix_rows, %two64 : i64
++  %large = scalar.cmpi ugt, %len, %k1024 : i64
++  %short = scalar.cmpi ule, %tail, %threshold : i64
++  %nonzero = scalar.cmpi ne, %overrun, %zero : i64
+   %single = scalar.cmpi eq, %span_count, %c1 : i32
+   %flags = scalar.ori %verifies, %proposes : i32
+   // A mixed epoch packs eight i32s per row. The split helpers move plain
+@@ -1921,8 +1947,10 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
+   %media = scalar.ori %first_media_count, %next_media_count : i32
+   %excluded = scalar.ori %flags, %media : i32
+   %normal = scalar.cmpi eq, %excluded, %c0 : i32
+-  %long_tiny = scalar.andi %long, %tiny : i1
+-  %has_suffix = scalar.andi %long_tiny, %nonzero : i1
++  %under_cap = scalar.cmpi ult, %len, %whole : i64
++  %in_range = scalar.andi %large, %under_cap : i1
++  %eligible_size = scalar.andi %in_range, %short : i1
++  %has_suffix = scalar.andi %eligible_size, %nonzero : i1
+   %plain_span = scalar.andi %single, %normal : i1
+   %short_span = scalar.andi %has_suffix, %plain_span : i1
+   %o = index.constant 12288 : offset
+@@ -1943,7 +1971,6 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
+   %has_head = scalar.cmpi ne, %head_tag, %c0 : i32
+   %has_tail = scalar.cmpi ne, %tail_tag, %c0 : i32
+   %has_shapes = scalar.andi %has_head, %has_tail : i1
+-  %whole = scalar.constant 32768 : i64
+   %all_tokens = scalar.cmpi eq, %len, %whole : i64
+   %exact_size = scalar.cmpi eq, %actual, %limit : i64
+   %complete = scalar.andi %all_tokens, %exact_size : i1
+@@ -1953,9 +1980,9 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
+     %piped = func.call @pipe_large(%control_state, %shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+     scf.yield %piped : i64
+   } else {
+-    %done = scf.if %short_end -> (i64) {
+-      %edge_at = index.constant 3720 : offset
+-      %edge = buffer.view %control_state[%edge_at] : buffer -> view<4xi32>
++    %head_shape, %tail_shape, %split = scf.if %short_end -> (i32, i32, i1) {
++      // Look up existing shapes only. A custom shape list may already
++      // fit the entire span more cheaply than two separate passes.
+       %z = index.constant 0 : index
+       %one = index.constant 1 : index
+       %n = index.constant 512 : index
+@@ -1964,7 +1991,7 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
+       %big = scalar.subi %len, %tail : i64
+       %main = scalar.muli %big, %entry : i64
+       %high = scalar.constant 999999999 : i64
+-      %head_shape, %hs, %tail_shape, %ts = scf.for %j = [%z to %n step %one](%p = %shape : i32, %u = %high : i64, %q = %shape : i32, %v = %high : i64) -> (i32, i64, i32, i64) {
++      %h, %hs, %t, %ts = scf.for %j = [%z to %n step %one](%p = %shape : i32, %u = %high : i64, %q = %shape : i32, %v = %high : i64) -> (i32, i64, i32, i64) {
+         %jb = index.assume %j [range(%j, 0, 511)] : index
+         %idx = index.cast %jb : index to i32
+         %size = view.load %sizes[%jb] : view<512xi64> -> i64
+@@ -1980,6 +2007,37 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
+         %v2 = scf.select %ft, %size, %v : i64
+         scf.yield %p2, %u2, %q2, %v2 : i32, i64, i32, i64
+       }
++      // On gfx1151, saving only 512 padded rows did not cover a second
++      // forward pass. Compare the actual stage capacities in PLE bytes.
++      %min_rows = scalar.constant 768 : i64
++      %margin = scalar.muli %min_rows, %entry : i64
++      %combined = scalar.addi %hs, %ts : i64
++      %needed = scalar.addi %combined, %margin : i64
++      %saves = scalar.cmpi ule, %needed, %limit : i64
++      // Above 30K reuse the pipeline workspaces even at equal row count.
++      %no_extra = scalar.cmpi ule, %combined, %limit : i64
++      %reuse = scalar.andi %over30, %no_extra : i1
++      %benefit = scalar.ori %saves, %reuse : i1
++      %use_parts = scalar.ori %legacy, %benefit : i1
++      %first = scf.select %use_parts, %h, %shape : i32
++      scf.yield %first, %t, %use_parts : i32, i32, i1
++    } else {
++      // For 24K..30K the existing 30K stage can fit the span directly.
++      %over24 = scalar.cmpi ugt, %len, %k24576 : i64
++      %within = scalar.cmpi ule, %len, %k30720 : i64
++      %in_band = scalar.andi %over24, %within : i1
++      %size30 = scalar.muli %k30720, %record : i64
++      %smaller = scalar.cmpi ugt, %limit, %size30 : i64
++      %can_fit = scalar.andi %has_tail, %smaller : i1
++      %suitable = scalar.andi %in_band, %can_fit : i1
++      %direct = scalar.andi %plain_span, %suitable : i1
++      %tail_id = scalar.subi %tail_tag, %c1 : i32
++      %chosen = scf.select %direct, %tail_id, %shape : i32
++      scf.yield %chosen, %shape, %no : i32, i32, i1
++    }
++    %done = scf.if %split -> (i64) {
++      %edge_at = index.constant 3720 : offset
++      %edge = buffer.view %control_state[%edge_at] : buffer -> view<4xi32>
+       %saved_ordinal = view.load %edge[3] : view<4xi32> -> i32
+       %saved_ref = func.call @request_buffer(%saved_ordinal) : (i32) -> (ref<@HalBuffer>)
+       %saved = ref.borrow %saved_ref : ref<@HalBuffer> -> ptr<@HalBuffer>
+@@ -1994,7 +2052,7 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
+       ref.release %saved_ref : ref<@HalBuffer>
+       scf.yield %_restore : i64
+     } else {
+-      %ordinary = func.call @run_epoch_part(%yes, %yes, %control_state, %shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
++      %ordinary = func.call @run_epoch_part(%yes, %yes, %control_state, %head_shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+       scf.yield %ordinary : i64
+     }
+     scf.yield %done : i64
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/program/engram.loom b/programs/Quat3rnion/agnes-3-1-pro/program/engram.loom
+index 1735f1f..62bd4b7 100644
+--- a/programs/Quat3rnion/agnes-3-1-pro/program/engram.loom
++++ b/programs/Quat3rnion/agnes-3-1-pro/program/engram.loom
+@@ -501,7 +501,8 @@ command.def public @llm_ple_requests() launch(%weights: buffer, %metadata: buffe
+   command.return
+ }
+ 
+-// The span has a short suffix after a whole number of stock 4K chunks.
++// Match the prefix chosen in @epoch. The other two stages read the
++// active length directly from the descriptor, including on restore.
+ // Keep its original length outside the metadata header. Word 2 belongs to
+ // mixed text and image records. Only single-span text can use this path.
+ kernel.def export("agnes_edge_head_kernel") @agnes_edge_head_kernel() {
+@@ -512,9 +513,28 @@ kernel.def export("agnes_edge_head_kernel") @agnes_edge_head_kernel() {
+   %m = buffer.view %metadata[%o] : buffer -> view<13xi32>
+   %length = buffer.view %saved[%o] : buffer -> view<1xi32>
+   %mask = scalar.constant 4095 : i32
++  %max_edge = scalar.constant 32 : i32
++  %one32 = scalar.constant 1 : i32
++  %bits = scalar.constant 31 : i32
+   %len = view.load %m[4] : view<13xi32> -> i32
+-  %tail = scalar.andi %len, %mask : i32
+-  %head = scalar.subi %len, %tail : i32
++  %n = scalar.assume %len [range(%len, 1025, 32768)] : i32
++  %rem4 = scalar.andi %n, %mask : i32
++  %partial4 = scalar.cmpi uge, %rem4, %one32 : i32
++  %tiny4 = scalar.cmpi ule, %rem4, %max_edge : i32
++  %legacy = scalar.andi %partial4, %tiny4 : i1
++  %aligned = scalar.subi %n, %rem4 : i32
++  %leading = scalar.ctlzi %n : i32
++  %shift = scalar.subi %bits, %leading : i32
++  %power2 = scalar.shli %one32, %shift : i32
++  %k30720 = scalar.constant 30720 : i32
++  %over30 = scalar.cmpi ugt, %n, %k30720 : i32
++  %power = scf.select %over30, %k30720, %power2 : i32
++  %tile = scalar.constant 128 : i32
++  %extra = scalar.subi %n, %power : i32
++  %tiny = scalar.cmpi ult, %extra, %tile : i32
++  %shorter = scalar.subi %power, %tile : i32
++  %prefix = scf.select %tiny, %shorter, %power : i32
++  %head = scf.select %legacy, %aligned, %prefix : i32
+   view.store %len, %length[0] : i32, view<1xi32>
+   view.store %head, %m[3] : i32, view<13xi32>
+   view.store %head, %m[4] : i32, view<13xi32>
+@@ -532,16 +552,16 @@ kernel.def export("agnes_edge_tail_kernel") @agnes_edge_tail_kernel() {
+   %o = index.constant 0 : offset
+   %m = buffer.view %metadata[%o] : buffer -> view<14xi32>
+   %length = buffer.view %saved[%o] : buffer -> view<1xi32>
+-  %mask = scalar.constant 4095 : i32
+   %len = view.load %length[0] : view<1xi32> -> i32
+-  %tail = scalar.andi %len, %mask : i32
+-  %head = scalar.subi %len, %tail : i32
+-  %val = scalar.assume %len [range(%len, 4097, 32768)] : i32
++  %head = view.load %m[4] : view<14xi32> -> i32
++  %tail = scalar.subi %len, %head : i32
++  %val = scalar.assume %len [range(%len, 1025, 32768)] : i32
+   %n = index.cast %val : i32 to index
+-  %safe = scalar.assume %tail [range(%tail, 1, 32)] : i32
++  %safe = scalar.assume %tail [range(%tail, 1, 8192)] : i32
+   %k = index.cast %safe : i32 to index
+   %x = buffer.view %tokens[%o] : buffer -> view<[%n]xi32>
+-  %off = index.sub %n, %k : index
++  %prefix = scalar.assume %head [range(%head, 896, 30720)] : i32
++  %off = index.cast %prefix : i32 to index
+   %c0 = index.constant 0 : index
+   %c1 = index.constant 1 : index
+   scf.for %i = [%c0 to %k step %c1] {
+@@ -577,16 +597,16 @@ kernel.def export("agnes_edge_restore_kernel") @agnes_edge_restore_kernel() {
+   %o = index.constant 0 : offset
+   %m = buffer.view %metadata[%o] : buffer -> view<14xi32>
+   %length = buffer.view %saved[%o] : buffer -> view<1xi32>
+-  %mask = scalar.constant 4095 : i32
+   %len = view.load %length[0] : view<1xi32> -> i32
+-  %tail = scalar.andi %len, %mask : i32
++  %tail = view.load %m[4] : view<14xi32> -> i32
+   %head = scalar.subi %len, %tail : i32
+-  %val = scalar.assume %len [range(%len, 4097, 32768)] : i32
++  %val = scalar.assume %len [range(%len, 1025, 32768)] : i32
+   %n = index.cast %val : i32 to index
+-  %safe = scalar.assume %tail [range(%tail, 1, 32)] : i32
++  %safe = scalar.assume %tail [range(%tail, 1, 8192)] : i32
+   %k = index.cast %safe : i32 to index
+   %x = buffer.view %tokens[%o] : buffer -> view<[%n]xi32>
+-  %off = index.sub %n, %k : index
++  %prefix = scalar.assume %head [range(%head, 896, 30720)] : i32
++  %off = index.cast %prefix : i32 to index
+   %c0 = index.constant 0 : index
+   %c1 = index.constant 1 : index
+   scf.for %i = [%c0 to %k step %c1] {
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/program/llm.loom b/programs/Quat3rnion/agnes-3-1-pro/program/llm.loom
+index eba4509..e32fbb8 100644
+--- a/programs/Quat3rnion/agnes-3-1-pro/program/llm.loom
++++ b/programs/Quat3rnion/agnes-3-1-pro/program/llm.loom
+@@ -5917,7 +5917,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
+ // Three-stage MALL-resident pipeline replacing sequential O(L) scalar conv1d + recurrent delta at T >= 16:
+ //   1. @agnes_gdn_conv1d_norm_prefill (workgroups = 80 x T_t32 x S):
+ //      - Token-parallel 4-tap depthwise Conv1d + SiLU + fused Q/K L2-norm -> f16 (qn, kn, vn).
+-//      - Updates final 3-row conv_state[3, 10240] f32 on last tile (bit-exact with @agnes_gdn_conv1d_silu).
++//      - The first tile reads and updates the 3-row convolution history for its channels.
+ //   2. @agnes_gdn_wy_prep32 (workgroups = 48 x T_t32 x S, 100% parallel across all chunks & heads):
+ //      - Computes G[0..31], exp(G[0..31]), beta[0..31], exp(G_end - G[0..31]) -> g_out[T_t32, 48, 128] f32 (1.5 MB).
+ //      - Computes KK^T & QK^T via FP16 WMMA, exact FP32 A = (I + M)^{-1} -> a_out & l_out (6.3 MB each, 100% MALL-resident!).
+@@ -5927,6 +5927,37 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
+ 
+ amdgpu.target<gfx11-generic> @agnes_gdn_pf_w32 {subgroup_size = 32}
+ 
++// Only the workgroup that consumed the old history can replace it. Other
++// tiles may execute first. For a longer span, read its last three live
++// inputs directly. For a short span, the loop also carries the old rows.
++func.def inline @agnes_gdn_save_history(%arena: buffer, %st: offset, %ch: index, %x_b: buffer, %T: index, %beg: index, %L: index, %complete: i1, %f0: f32, %f1: f32, %f2: f32) {
++  %a, %b, %c = scf.if %complete -> (f32, f32, f32) {
++    scf.yield %f0, %f1, %f2 : f32, f32, f32
++  } else {
++    %end = index.add %beg, %L : index
++    %c1 = index.constant 1 : index
++    %c2 = index.constant 2 : index
++    %c3 = index.constant 3 : index
++    %p3 = index.sub %end, %c3 : index
++    %p2 = index.sub %end, %c2 : index
++    %p1 = index.sub %end, %c1 : index
++    %i3 = index.assume %p3 [lt(%p3, %T)] : index
++    %i2 = index.assume %p2 [lt(%p2, %T)] : index
++    %i1 = index.assume %p1 [lt(%p1, %T)] : index
++    %o0 = index.constant 0 : offset
++    %x = buffer.view %x_b[%o0] : buffer -> view<[%T]x10240xf32>
++    %v0 = view.load %x[%i3, %ch] : view<[%T]x10240xf32> -> f32
++    %v1 = view.load %x[%i2, %ch] : view<[%T]x10240xf32> -> f32
++    %v2 = view.load %x[%i1, %ch] : view<[%T]x10240xf32> -> f32
++    scf.yield %v0, %v1, %v2 : f32, f32, f32
++  }
++  %sv = buffer.view %arena[%st] : buffer -> view<3x10240xf32>
++  view.store %a, %sv[0, %ch] : f32, view<3x10240xf32>
++  view.store %b, %sv[1, %ch] : f32, view<3x10240xf32>
++  view.store %c, %sv[2, %ch] : f32, view<3x10240xf32>
++  func.return
++}
++
+ // ---- 2A. Token-parallel Conv1d + SiLU + fused Q/K L2-norm -> f16 outputs ----
+ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv1d_norm_prefill") @agnes_gdn_conv1d_norm_prefill(%T_t32: index, %S: index) {
+   %c80 = index.constant 80 : index
+@@ -6069,10 +6100,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv1d_norm_prefill") @ag
+         }
+         scf.yield %s1, %s2, %x : f32, f32, f32
+       }
+-      scf.if %is_last_tile {
+-        view.store %f0, %sv[0, %ch] : f32, view<3x10240xf32>
+-        view.store %f1, %sv[1, %ch] : f32, view<3x10240xf32>
+-        view.store %f2, %sv[2, %ch] : f32, view<3x10240xf32>
++      scf.if %is_t0 {
++        func.call @agnes_gdn_save_history(%arena, %st_off, %ch, %x_b, %T, %beg, %L, %is_last_tile, %f0, %f1, %f2) : (buffer, offset, index, buffer, index, index, index, i1, f32, f32, f32)
+       }
+     }
+   }
+@@ -6985,27 +7014,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv_boundary") @agnes_gd
+         }
+         scf.yield %s1, %s2, %x : f32, f32, f32
+       }
+-      scf.if %full {
+-        scf.if %is_t0 {
+-          %p3 = index.sub %T, %c3 : index
+-          %p2t = index.sub %T, %c2 : index
+-          %p1t = index.sub %T, %c1 : index
+-          %p3b = index.assume %p3 [lt(%p3, %T)] : index
+-          %p2b = index.assume %p2t [lt(%p2t, %T)] : index
+-          %p1b = index.assume %p1t [lt(%p1t, %T)] : index
+-          %tail0 = view.load %xv[%p3b, %ch] : view<[%T]x10240xf32> -> f32
+-          %tail1 = view.load %xv[%p2b, %ch] : view<[%T]x10240xf32> -> f32
+-          %tail2 = view.load %xv[%p1b, %ch] : view<[%T]x10240xf32> -> f32
+-          view.store %tail0, %sv[0, %ch] : f32, view<3x10240xf32>
+-          view.store %tail1, %sv[1, %ch] : f32, view<3x10240xf32>
+-          view.store %tail2, %sv[2, %ch] : f32, view<3x10240xf32>
+-        }
+-      } else {
+-      scf.if %is_last_tile {
+-        view.store %f0, %sv[0, %ch] : f32, view<3x10240xf32>
+-        view.store %f1, %sv[1, %ch] : f32, view<3x10240xf32>
+-        view.store %f2, %sv[2, %ch] : f32, view<3x10240xf32>
+-      }
++      scf.if %is_t0 {
++        func.call @agnes_gdn_save_history(%arena, %st_off, %ch, %x_b, %T, %beg, %L, %is_last_tile, %f0, %f1, %f2) : (buffer, offset, index, buffer, index, index, index, i1, f32, f32, f32)
+       }
+     }
+   }
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/program/prepare.loom b/programs/Quat3rnion/agnes-3-1-pro/program/prepare.loom
+index 4f265ba..86f48cc 100644
+--- a/programs/Quat3rnion/agnes-3-1-pro/program/prepare.loom
++++ b/programs/Quat3rnion/agnes-3-1-pro/program/prepare.loom
+@@ -193,6 +193,17 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
+     }
+     func.call @parameter(%last_st, %c0_i32, %c0_i32, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
+     view.store %last_st, %adv_all[511] : i32, view<512xi32>
++    // Ordinary text spans can reuse the pipeline's 30K target and warm
++    // stages. They also need PLE requests in the same existing buffer.
++    %all_ids = buffer.view %state[%req_at] : buffer -> view<512xi32>
++    %all_sizes = buffer.view %state[%req_lengths] : buffer -> view<512xi64>
++    %last_req = func.call @stage(%req_root, %pipe_tag) : (buffer, i64) -> (i32)
++    func.call @config_i64(%last_req, %tok_key, %pipe_rest) : (i32, buffer, i64)
++    func.call @config_i64(%last_req, %sp_key, %c1_i64) : (i32, buffer, i64)
++    func.call @parameter(%last_req, %c0_i32, %c0_i32, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
++    %last_bytes = scalar.muli %pipe_rest, %per_token : i64
++    view.store %last_req, %all_ids[511] : i32, view<512xi32>
++    view.store %last_bytes, %all_sizes[511] : i64, view<512xi64>
+   }
+   // DFlash2 + 6-gram speculative drafting stages (propose cohorts 1/2/4, verify per shape, warm per shape)
+   %drafting = scalar.cmpi ne, %draft_depth, %c0_i32 : i32
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/provenance.json b/programs/Quat3rnion/agnes-3-1-pro/provenance.json
+index 6912dd7..aab364e 100644
+--- a/programs/Quat3rnion/agnes-3-1-pro/provenance.json
++++ b/programs/Quat3rnion/agnes-3-1-pro/provenance.json
+@@ -223,14 +223,14 @@
+     }
+   ],
+   "loom_version": "0.3.0",
+-  "tested_with": "halogen-flash-server 0.27.1, stock pool, 4 KV slots, context 131072, prefill 32768. Default depth 3 and optional Dyluhn depth 7, BetterBench 26.12.2.2 --quick C1 (40/40 each), synchronized C1/C2/C4, cold 2K through 64K, 33048-token retrieval, image and text follow-ups. GPU selector, dense and routed verification checks. Dyluhn vs default matched 14/15 greedy cold replies. IFEval subset twice, Dyluhn 7/8 and 6/8 vs default 7/8 and 8/8. Default also tested at 2 slots, near 128K and across disk restart. No 20-pass run.",
++  "tested_with": "halogen-flash-server 0.27.1, stock pool, 4 slots, context 131072, prefill 32768. Optional Dyluhn depth 7, BetterBench 26.12.2.2 (160/160 decode, 40/40 prefill, 144/144 C1/C2/C4). Also tested 2 slots, images, cold 2K to 64K prompts, 33048-token retrieval, 32768 and 130944-token decode, disk restart, GPU history, split and draft checks. Greedy replies matched archived stock on 13/15 fixed prompts. Repeating an uncached 32768-token prompt gave different text. No full IFEval or paired 20-pass baseline.",
+   "reported": {
+-    "commit": "622196f4c501fc5818e926e8c2a3aacab72ff479",
+-    "date": "2027-01-01",
++    "commit": "d6979a0233e94fa33d2d2cd33fc80beae5b5afc4",
++    "date": "2027-01-02",
+     "halogen_version": "0.27.1",
+     "machine": "ASUS ROG Flow Z13, Ryzen AI MAX+ 395, Radeon 8060S (gfx1151), 128 GB",
+     "power_limit_w": 70,
+-    "method": "PR #73 optional Dyluhn profile (packing/prepare_dyluhn.py), draft depth 7, 4 slots, 131072 context, prefill 32768, StrideKV s=4. Measured 48b132f plus tests and docs only. Three cold prompts (32945, 33006 and 33009 tokens, rounded mean length, pooled engine time). Weighted C1 BetterBench 26.12.2.2 --quick, five measurements per category. C4 median of three synchronized groups, up to 80 tokens per client, excluding first tokens. The depth-3 default was faster at C4. Output quality equivalence remains unverified.",
++    "method": "PR #73 optional Dyluhn profile (packing/prepare_dyluhn.py), seven proposals, four slots, 131072 context, StrideKV s=4. Cold prefill over 32945, 33006 and 33009 tokens, rounded mean length and pooled engine time. BetterBench 26.12.2.2, high reasoning, 20 runs per category for weighted single-stream decode. C4 counts all generated tokens across 48 requests divided by group wall time including prefill. BetterBench reused 277 prefix tokens per request. Quality equivalence remains unverified.",
+     "weights": {
+       "variant": "w4-n16k16-dyluhn-w4fp8-d7",
+       "sources": [
+@@ -246,14 +246,14 @@
+     },
+     "prefill": {
+       "prompt_tokens": 32987,
+-      "tokens_per_s": 1770.3
++      "tokens_per_s": 1791.3
+     },
+     "decode": {
+-      "tokens_per_s": 41.52
++      "tokens_per_s": 39.41
+     },
+     "decode_many": {
+       "streams": 4,
+-      "tokens_per_s": 55.58
++      "tokens_per_s": 42.49
+     }
+   }
+ }

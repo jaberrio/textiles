@@ -1,0 +1,119 @@
+diff --git a/docs/progression/Quat3rnion/agnes-3-1-pro.json b/docs/progression/Quat3rnion/agnes-3-1-pro.json
+index 75784af..310ccc8 100644
+--- a/docs/progression/Quat3rnion/agnes-3-1-pro.json
++++ b/docs/progression/Quat3rnion/agnes-3-1-pro.json
+@@ -3,8 +3,8 @@
+   "hardware": ["AMD Strix Halo", "gfx1151"],
+   "charts": {
+     "decode-c1": {
+-      "title": "Optional Dyluhn drafting reaches 41.52 tokens per second",
+-      "subtitle": "Weighted BetterBench quick decode on a 70 W Z13. The default reaches 37.45 tok/s. The seven-proposal profile reaches 41.52.",
++      "title": "Dyluhn scores 39.41 tokens per second over 20 passes",
++      "subtitle": "Weighted BetterBench decode on a 70 W Z13 with seven proposals. The earlier five-pass run scored 41.52 tok/s.",
+       "metric": "Single-stream decode",
+       "unit": "tokens per second",
+       "milestones": [
+@@ -15,18 +15,18 @@
+         {"value": 27.03, "date": "2026-12-31", "author": "Quat3rnion", "label": "BF16 DFlash2 + t4 (d=3)", "stage": "DFlash2 BF16"},
+         {"value": 29.61, "date": "2026-12-31", "pr": 70, "author": "Quat3rnion", "label": "DSpark + W4/FP8 DFlash2 (d=3)", "stage": "DSpark + W4/FP8"},
+         {"value": 37.45, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "FP8 + W4 verification, draft ranking", "stage": "Z13 70 W, weighted quick"},
+-        {"value": 41.52, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "Optional Dyluhn DFlash2", "stage": "Z13 70 W, depth 7"}
++        {"value": 39.41, "date": "2027-01-02", "pr": 73, "author": "jaberrio", "label": "Optional Dyluhn DFlash2", "stage": "Z13 70 W, 20 passes"}
+       ],
+       "callouts": [
+-        {"title": "Single-stream trade-off", "text": "The seven-proposal profile scored 41.52 tok/s with one stream. At four streams the default led 61.11 to 55.58 tok/s.", "width": 440}
++        {"title": "Reasoning counts toward throughput", "text": "All 160 requests returned tokens. On 104 requests, generation reached the token limit during reasoning.", "width": 440}
+       ],
+       "footer": [
+         "Through #70, dense prose (256 tokens, T=0) on Frame at 100 W. #73 uses a ROG Flow Z13 at 70 W.",
+-        "#73 used five runs per category, high reasoning and four slots. The last point switches from the default head to Dyluhn."
++        "#73 used high reasoning and four slots. The default ran five passes per category and Dyluhn ran 20."
+       ]
+     },
+     "decode": {
+-      "title": "Four concurrent requests reach 61.11 tokens per second",
++      "title": "The default drafter reached 61.11 tok/s on short requests",
+       "subtitle": "On the same Z13, aggregate decode rose from 57.24 to 61.11 tok/s over three synchronized groups.",
+       "metric": "Aggregate decode",
+       "unit": "tokens per second",
+@@ -40,7 +40,7 @@
+         {"value": 61.11, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "W4 and FP8 verification", "stage": "Z13 70 W, four clients"}
+       ],
+       "callouts": [
+-        {"title": "Four clients on the stock pool", "text": "Across three groups, all 12 requests completed with 960 generated tokens in total. These are short, synchronized requests.", "width": 440}
++        {"title": "Separate Dyluhn throughput test", "text": "BetterBench measured 42.49 tok/s across 48 requests including prefill. The chart uses short decode-only trials.", "width": 440}
+       ],
+       "footer": [
+         "Through #71, four clients with 192 tokens each on Frame at 100 W. #73 uses a ROG Flow Z13 at 70 W.",
+@@ -48,7 +48,7 @@
+       ]
+     },
+     "prefill": {
+-      "title": "Cold 32K prefill reaches 1,807 tokens per second",
++      "title": "The default drafter reached 1,807 tok/s on cold 32K prefill",
+       "subtitle": "On a 70 W ROG Flow Z13, fused kernels and overlapping PLE reads raised throughput from 1,019 to 1,807 tok/s on matched prompts.",
+       "metric": "Prefill at 32K",
+       "unit": "tokens per second",
+@@ -61,7 +61,7 @@
+         {"value": 1807.1, "date": "2027-01-01", "pr": 73, "author": "jaberrio", "label": "32K chunks + PLE overlap", "stage": "Z13 70 W, 32K chunks"}
+       ],
+       "callouts": [
+-        {"title": "First text in 18.30 seconds", "text": "The same three prompts averaged 32.41 seconds before the change. The wider prefill path needs more shared memory.", "width": 440}
++        {"title": "Dyluhn on the same three prompts", "text": "The seven-proposal profile processed 1,791.3 tok/s with an average of 18.46 seconds to first text.", "width": 440}
+       ],
+       "footer": [
+         "#71 used a 42,607-token needle prompt on Frame at 100 W. The latest stage uses a 70 W ROG Flow Z13.",
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/README.md b/programs/Quat3rnion/agnes-3-1-pro/README.md
+index f830c25..62bf351 100644
+--- a/programs/Quat3rnion/agnes-3-1-pro/README.md
++++ b/programs/Quat3rnion/agnes-3-1-pro/README.md
+@@ -38,7 +38,7 @@ Leaves **+42.19 GB** free in stock Halogen's `110,000,000,000`-byte pool from a
+ 
+ ## Measured Performance & Live Quality Gate (`gfx1151`, `halogen-flash-server:0.27.1`)
+ 
+-On a 70 W ROG Flow Z13, the default 32K prefill path reached **1,807.1 tok/s** over three uncached prompts. [PR #73](https://github.com/peonist-ai/textiles/pull/73) includes the matched baseline, memory cost and preliminary BetterBench `--quick` results. The measurements below cover the earlier 4K path.
++On a 70 W ROG Flow Z13, [PR #73](https://github.com/peonist-ai/textiles/pull/73) with the optional seven-proposal Dyluhn drafter reached **1,791.3 tok/s** over three uncached 32K prompts. BetterBench measured **39.41 tok/s** weighted single-stream decode over 20 passes and **42.49 tok/s** total with four streams. The results below cover the earlier 4K path.
+ 
+ - **Live GPU Quality Gate vs Exact 56-Layer PyTorch BF16 Reference (`HALOGEN_LOOM_LOGPROBS=1`, opt-in; default `llm.logits = false`):**
+   - Held-out prose/code/math (`413` steps): `PPL 2.4858 -> 2.4748` (**`ΔPPL = -0.443%`**), **Top-1 `92.74%`**, **Top-5 `99.52%`**, top-16 KL median **`0.01270`** / mean **`0.07716`** / p95 **`0.32300`**.
+diff --git a/programs/Quat3rnion/agnes-3-1-pro/provenance.json b/programs/Quat3rnion/agnes-3-1-pro/provenance.json
+index 6912dd7..aab364e 100644
+--- a/programs/Quat3rnion/agnes-3-1-pro/provenance.json
++++ b/programs/Quat3rnion/agnes-3-1-pro/provenance.json
+@@ -223,14 +223,14 @@
+     }
+   ],
+   "loom_version": "0.3.0",
+-  "tested_with": "halogen-flash-server 0.27.1, stock pool, 4 KV slots, context 131072, prefill 32768. Default depth 3 and optional Dyluhn depth 7, BetterBench 26.12.2.2 --quick C1 (40/40 each), synchronized C1/C2/C4, cold 2K through 64K, 33048-token retrieval, image and text follow-ups. GPU selector, dense and routed verification checks. Dyluhn vs default matched 14/15 greedy cold replies. IFEval subset twice, Dyluhn 7/8 and 6/8 vs default 7/8 and 8/8. Default also tested at 2 slots, near 128K and across disk restart. No 20-pass run.",
++  "tested_with": "halogen-flash-server 0.27.1, stock pool, 4 slots, context 131072, prefill 32768. Optional Dyluhn depth 7, BetterBench 26.12.2.2 (160/160 decode, 40/40 prefill, 144/144 C1/C2/C4). Also tested 2 slots, images, cold 2K to 64K prompts, 33048-token retrieval, 32768 and 130944-token decode, disk restart, GPU history, split and draft checks. Greedy replies matched archived stock on 13/15 fixed prompts. Repeating an uncached 32768-token prompt gave different text. No full IFEval or paired 20-pass baseline.",
+   "reported": {
+-    "commit": "622196f4c501fc5818e926e8c2a3aacab72ff479",
+-    "date": "2027-01-01",
++    "commit": "d6979a0233e94fa33d2d2cd33fc80beae5b5afc4",
++    "date": "2027-01-02",
+     "halogen_version": "0.27.1",
+     "machine": "ASUS ROG Flow Z13, Ryzen AI MAX+ 395, Radeon 8060S (gfx1151), 128 GB",
+     "power_limit_w": 70,
+-    "method": "PR #73 optional Dyluhn profile (packing/prepare_dyluhn.py), draft depth 7, 4 slots, 131072 context, prefill 32768, StrideKV s=4. Measured 48b132f plus tests and docs only. Three cold prompts (32945, 33006 and 33009 tokens, rounded mean length, pooled engine time). Weighted C1 BetterBench 26.12.2.2 --quick, five measurements per category. C4 median of three synchronized groups, up to 80 tokens per client, excluding first tokens. The depth-3 default was faster at C4. Output quality equivalence remains unverified.",
++    "method": "PR #73 optional Dyluhn profile (packing/prepare_dyluhn.py), seven proposals, four slots, 131072 context, StrideKV s=4. Cold prefill over 32945, 33006 and 33009 tokens, rounded mean length and pooled engine time. BetterBench 26.12.2.2, high reasoning, 20 runs per category for weighted single-stream decode. C4 counts all generated tokens across 48 requests divided by group wall time including prefill. BetterBench reused 277 prefix tokens per request. Quality equivalence remains unverified.",
+     "weights": {
+       "variant": "w4-n16k16-dyluhn-w4fp8-d7",
+       "sources": [
+@@ -246,14 +246,14 @@
+     },
+     "prefill": {
+       "prompt_tokens": 32987,
+-      "tokens_per_s": 1770.3
++      "tokens_per_s": 1791.3
+     },
+     "decode": {
+-      "tokens_per_s": 41.52
++      "tokens_per_s": 39.41
+     },
+     "decode_many": {
+       "streams": 4,
+-      "tokens_per_s": 55.58
++      "tokens_per_s": 42.49
+     }
+   }
+ }

@@ -1,0 +1,23 @@
+{
+  "timestamp_utc": "2027-01-02T03:09:28.931216+00:00",
+  "model": "Quat3rnion/agnes-3-1-pro",
+  "status": "ok",
+  "version": "0.27.1",
+  "slots": 4,
+  "context": 131072,
+  "draft_depth": 3,
+  "in_flight": 0,
+  "queued": 0,
+  "busy": false,
+  "normal_graph_sha256": "f813e2bf8a0a273466e182ae7dad71e276c6252c1c8c55802e91ef200758968a",
+  "service": "active",
+  "isolated_server_removed": true,
+  "temporary_cache_removed": true,
+  "restore_after_benchmark": true,
+  "restore_after_checks": true,
+  "restore_timers_remaining": 0,
+  "kernel_log_since": "2027-01-02 01:37:08 UTC",
+  "kernel_log_lines": 169,
+  "amd_gpu_events": 0,
+  "oom_events": 0
+}

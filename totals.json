@@ -1,0 +1,217 @@
+{
+  "program": "d6979a0233e94fa33d2d2cd33fc80beae5b5afc4",
+  "phases": {
+    "decode": {
+      "begin": 1798854576.9227371,
+      "end": 1798856545.1451604,
+      "sha256": "ed5b6c5dcd3e4fd997e11b396dac1a4599cd870c710fd349e60397fa73af127b",
+      "gpu": {
+        "peak_gib": 65.7559585571289,
+        "median_gib": 65.75593566894531,
+        "samples": 7826,
+        "clock_mean": 2646.4059545106056,
+        "temp_max": 79.0
+      }
+    },
+    "prefill": {
+      "begin": 1798856545.145673,
+      "end": 1798857154.7241185,
+      "sha256": "c301c1f078186b55ec9b340233004ff8befeb9d7fdd9492f939d5f7522910dc6",
+      "gpu": {
+        "peak_gib": 90.7186164855957,
+        "median_gib": 78.44873046875,
+        "samples": 2418,
+        "clock_mean": 2215.8172043010754,
+        "temp_max": 81.0
+      }
+    },
+    "concurrency": {
+      "begin": 1798857154.7242463,
+      "end": 1798858692.5641944,
+      "sha256": "9f082b6dc5110d9c9f3789bf584f7412dc714fa5cb2c8412017fa19ffe36b34e",
+      "gpu": {
+        "peak_gib": 90.7186164855957,
+        "median_gib": 90.71715927124023,
+        "samples": 6113,
+        "clock_mean": 2740.75216751186,
+        "temp_max": 81.0
+      }
+    }
+  },
+  "gpu": {
+    "peak_gib": 90.7186164855957,
+    "median_gib": 71.82064819335938,
+    "samples": 16360,
+    "clock_mean": 2617.7585574572126,
+    "temp_max": 81.0
+  },
+  "decode": {
+    "rows": [
+      {
+        "category": "chat",
+        "weight": 0,
+        "n": 20,
+        "decode": 34.254844815610085,
+        "ttft": 289.0431779960636,
+        "capped": 20,
+        "answer": 0
+      },
+      {
+        "category": "code",
+        "weight": 0.3,
+        "n": 20,
+        "decode": 38.56583912656707,
+        "ttft": 267.442372511141,
+        "capped": 17,
+        "answer": 7
+      },
+      {
+        "category": "file_edit",
+        "weight": 0.1,
+        "n": 20,
+        "decode": 46.65180690896071,
+        "ttft": 296.19914399518166,
+        "capped": 10,
+        "answer": 15
+      },
+      {
+        "category": "json",
+        "weight": 0.15,
+        "n": 20,
+        "decode": 48.66856915053576,
+        "ttft": 271.789798483951,
+        "capped": 10,
+        "answer": 15
+      },
+      {
+        "category": "math",
+        "weight": 0,
+        "n": 20,
+        "decode": 48.87617543255362,
+        "ttft": 242.57787950045895,
+        "capped": 16,
+        "answer": 9
+      },
+      {
+        "category": "prose",
+        "weight": 0.15,
+        "n": 20,
+        "decode": 31.845756396880542,
+        "ttft": 258.55344800220337,
+        "capped": 17,
+        "answer": 3
+      },
+      {
+        "category": "reasoning",
+        "weight": 0.2,
+        "n": 20,
+        "decode": 34.8953154159077,
+        "ttft": 274.5414314995287,
+        "capped": 20,
+        "answer": 0
+      },
+      {
+        "category": "summarization",
+        "weight": 0.1,
+        "n": 20,
+        "decode": 41.20023308534945,
+        "ttft": 303.0431384977419,
+        "capped": 19,
+        "answer": 7
+      }
+    ],
+    "n": 160,
+    "decode": 39.41116765269513,
+    "ttft": 274.61671327546355,
+    "tokens": 63285,
+    "cache_count": 160,
+    "cache_per_request": [
+      277
+    ],
+    "capped": 129,
+    "answered": 56,
+    "in_reasoning": 104,
+    "unknown": 0,
+    "answer_ms": 5742.290875001345,
+    "update_p99": 94.84139824502927
+  },
+  "prefill": [
+    {
+      "target": 2000,
+      "n": 8,
+      "tokens": 1803.5,
+      "cached": 277.0,
+      "ttft": 1367.4698600079864,
+      "pp": 1317.692828720434,
+      "fresh": 1115.698972675637
+    },
+    {
+      "target": 8000,
+      "n": 8,
+      "tokens": 6191.5,
+      "cached": 277.0,
+      "ttft": 3983.4202334895963,
+      "pp": 1556.2791993452527,
+      "fresh": 1486.6533107715102
+    },
+    {
+      "target": 16000,
+      "n": 8,
+      "tokens": 12071.5,
+      "cached": 277.0,
+      "ttft": 7487.5756974943215,
+      "pp": 1611.7045636866605,
+      "fresh": 1574.7932837402682
+    },
+    {
+      "target": 32000,
+      "n": 8,
+      "tokens": 23852.5,
+      "cached": 277.0,
+      "ttft": 14541.00681449927,
+      "pp": 1639.1714015197613,
+      "fresh": 1620.14561443692
+    },
+    {
+      "target": 64000,
+      "n": 8,
+      "tokens": 47364.0,
+      "cached": 277.0,
+      "ttft": 28373.913890492986,
+      "pp": 1670.0996718935162,
+      "fresh": 1660.3469773164052
+    }
+  ],
+  "concurrency": [
+    {
+      "level": 1,
+      "ok": 48,
+      "wall_s": 538.1568857879902,
+      "aggregate": 36.972489854637914,
+      "tokens": 19897,
+      "ttft": 273.06298799521755,
+      "decode": 40.37600923979558,
+      "cache_count": 48
+    },
+    {
+      "level": 2,
+      "ok": 48,
+      "wall_s": 536.0014842769888,
+      "aggregate": 37.02788253799628,
+      "tokens": 19847,
+      "ttft": 466.5477469970938,
+      "decode": 21.05274811593263,
+      "cache_count": 48
+    },
+    {
+      "level": 4,
+      "ok": 48,
+      "wall_s": 463.4998007620161,
+      "aggregate": 42.48977015226784,
+      "tokens": 19694,
+      "ttft": 607.0891310082516,
+      "decode": 12.58943300697856,
+      "cache_count": 48
+    }
+  ]
+}

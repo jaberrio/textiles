@@ -1,0 +1,12 @@
+{
+  "base": "026acdd1d168fe766ee19edfe99b1d54156b6fcd4210472f6c8038a957a27180",
+  "flags": [
+    "short-prefill",
+    "gdn-history",
+    "Dyluhn"
+  ],
+  "graph": "515ec76cb31ba3de19495cfd4cdd5bed7756dc4a3c6933bc431080d1c2533cfc",
+  "base_rev": "869f4f83573019636a6dc950ebbdf2f649694453",
+  "tokenizer": "4a93dd64296d49378fb60ce9119c6ef652bedded0be2dbb9ad332204f6d19e79",
+  "revision": "d6979a0233e94fa33d2d2cd33fc80beae5b5afc4"
+}

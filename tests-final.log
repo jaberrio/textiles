@@ -1,0 +1,29 @@
+ M programs/Quat3rnion/agnes-3-1-pro/packing/kernels/agnes_gdn_prefill.loom
+ M programs/Quat3rnion/agnes-3-1-pro/packing/test_prefill_split.py
+ M programs/Quat3rnion/agnes-3-1-pro/program/control.loom
+ M programs/Quat3rnion/agnes-3-1-pro/program/engram.loom
+ M programs/Quat3rnion/agnes-3-1-pro/program/llm.loom
+ M programs/Quat3rnion/agnes-3-1-pro/program/prepare.loom
+?? programs/Quat3rnion/agnes-3-1-pro/packing/test_gdn_history.py
+sync-kernels: OK (32 module(s), 8 subscribed program(s))
+check: OK, 14 program(s)
+install.log OK
+test-sync-kernels.py.log OK
+test-packers.py.log OK
+test-index.py.log OK
+test-progression.py.log OK
+Index OK
+92 split and draft warm-up cases passed
+4 GDN history and output checks passed with tile zero scheduled last
+7 exact draft and confidence checks passed
+18 exact draft and confidence checks passed
+Dyluhn layer 55 route and scratch checks OK
+8edde2d9d9e88967dfe7bfa8f0e3d7ba38e16fce523a49ac10dc23c48aec8537  programs/Quat3rnion/agnes-3-1-pro/packing/test_gdn_history.py
+6207f663bde085a5e6a782b3be757d17d6a173667160208ed94c5f2abb02c9ca  programs/Quat3rnion/agnes-3-1-pro/packing/kernels/agnes_gdn_prefill.loom
+bc299b946b2ccd25fcdbcdae6f6a71879441b8c171e2ef57678f8ecb087d0b60  programs/Quat3rnion/agnes-3-1-pro/packing/test_prefill_split.py
+274edbf3f5ca165fb63fc4d6d1cbb1bc7265c20ef65bf085268e2013a7311906  programs/Quat3rnion/agnes-3-1-pro/program/control.loom
+3585396d92dac9ac2bf91ce343861428540a9c370aee885e420991b7c376fce3  programs/Quat3rnion/agnes-3-1-pro/program/prepare.loom
+b8458c1eb310a7f227284656c4473aa8f8ce25cc3a158c1f94defbcae55283ed  programs/Quat3rnion/agnes-3-1-pro/program/engram.loom
+3addf9c147b46fc35d1d8670093cd0f0392dca8a4c4029680520214f5badaf55  programs/Quat3rnion/agnes-3-1-pro/program/llm.loom
+515ec76cb31ba3de19495cfd4cdd5bed7756dc4a3c6933bc431080d1c2533cfc  /home/jaberrio/halogen-models/agnes-pr71-fe22d0d/profile4k/target2k/research/ast20-check-9azXn7GW/dyl.final.loom
+Final checks PASS
