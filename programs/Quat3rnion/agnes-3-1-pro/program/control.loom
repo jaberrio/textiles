@@ -1904,16 +1904,42 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
   %bytes = view.load %tr[1, 4] : view<2x5xi64> -> i64
   %four = scalar.constant 4 : i64
   %len = scalar.divui %bytes, %four : i64
-  %k4095 = scalar.constant 4095 : i64
-  %k4096 = scalar.constant 4096 : i64
-  %k32 = scalar.constant 32 : i64
   %zero = scalar.constant 0 : i64
+  %one64 = scalar.constant 1 : i64
+  %two64 = scalar.constant 2 : i64
+  %bits = scalar.constant 63 : i64
+  %k32 = scalar.constant 32 : i64
+  %k1024 = scalar.constant 1024 : i64
+  %k4095 = scalar.constant 4095 : i64
+  %k24576 = scalar.constant 24576 : i64
+  %k30720 = scalar.constant 30720 : i64
+  %whole = scalar.constant 32768 : i64
   %c0 = scalar.constant 0 : i32
   %c1 = scalar.constant 1 : i32
-  %tail = scalar.andi %len, %k4095 : i64
-  %long = scalar.cmpi ugt, %len, %k4096 : i64
-  %tiny = scalar.cmpi ule, %tail, %k32 : i64
-  %nonzero = scalar.cmpi ne, %tail, %zero : i64
+  // Keep the original short suffix after any whole number of 4K chunks.
+  // Otherwise use the preceding power of two or the 30K pipeline size.
+  // As in agnes_edge_head_kernel, shift a full tile into a tiny tail to keep
+  // it on the prefill path. Padding a few live rows alone isn't enough.
+  %rem4 = scalar.andi %len, %k4095 : i64
+  %partial4 = scalar.cmpi ne, %rem4, %zero : i64
+  %tiny4 = scalar.cmpi ule, %rem4, %k32 : i64
+  %legacy = scalar.andi %partial4, %tiny4 : i1
+  %safe_len = scalar.maxui %len, %one64 : i64
+  %leading = scalar.ctlzi %safe_len : i64
+  %shift = scalar.subi %bits, %leading : i64
+  %power = scalar.shli %one64, %shift : i64
+  %over30 = scalar.cmpi ugt, %len, %k30720 : i64
+  %prefix_rows = scf.select %over30, %k30720, %power : i64
+  %overrun = scalar.subi %len, %prefix_rows : i64
+  %tile = scalar.constant 128 : i64
+  %tiny = scalar.cmpi ult, %overrun, %tile : i64
+  %longer = scalar.addi %overrun, %tile : i64
+  %regular = scf.select %tiny, %longer, %overrun : i64
+  %tail = scf.select %legacy, %rem4, %regular : i64
+  %threshold = scalar.divui %prefix_rows, %two64 : i64
+  %large = scalar.cmpi ugt, %len, %k1024 : i64
+  %short = scalar.cmpi ule, %tail, %threshold : i64
+  %nonzero = scalar.cmpi ne, %overrun, %zero : i64
   %single = scalar.cmpi eq, %span_count, %c1 : i32
   %flags = scalar.ori %verifies, %proposes : i32
   // A mixed epoch packs eight i32s per row. The split helpers move plain
@@ -1921,8 +1947,10 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
   %media = scalar.ori %first_media_count, %next_media_count : i32
   %excluded = scalar.ori %flags, %media : i32
   %normal = scalar.cmpi eq, %excluded, %c0 : i32
-  %long_tiny = scalar.andi %long, %tiny : i1
-  %has_suffix = scalar.andi %long_tiny, %nonzero : i1
+  %under_cap = scalar.cmpi ult, %len, %whole : i64
+  %in_range = scalar.andi %large, %under_cap : i1
+  %eligible_size = scalar.andi %in_range, %short : i1
+  %has_suffix = scalar.andi %eligible_size, %nonzero : i1
   %plain_span = scalar.andi %single, %normal : i1
   %short_span = scalar.andi %has_suffix, %plain_span : i1
   %o = index.constant 12288 : offset
@@ -1943,7 +1971,6 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
   %has_head = scalar.cmpi ne, %head_tag, %c0 : i32
   %has_tail = scalar.cmpi ne, %tail_tag, %c0 : i32
   %has_shapes = scalar.andi %has_head, %has_tail : i1
-  %whole = scalar.constant 32768 : i64
   %all_tokens = scalar.cmpi eq, %len, %whole : i64
   %exact_size = scalar.cmpi eq, %actual, %limit : i64
   %complete = scalar.andi %all_tokens, %exact_size : i1
@@ -1953,9 +1980,9 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
     %piped = func.call @pipe_large(%control_state, %shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
     scf.yield %piped : i64
   } else {
-    %done = scf.if %short_end -> (i64) {
-      %edge_at = index.constant 3720 : offset
-      %edge = buffer.view %control_state[%edge_at] : buffer -> view<4xi32>
+    %head_shape, %tail_shape, %split = scf.if %short_end -> (i32, i32, i1) {
+      // Look up existing shapes only. A custom shape list may already
+      // fit the entire span more cheaply than two separate passes.
       %z = index.constant 0 : index
       %one = index.constant 1 : index
       %n = index.constant 512 : index
@@ -1964,7 +1991,7 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
       %big = scalar.subi %len, %tail : i64
       %main = scalar.muli %big, %entry : i64
       %high = scalar.constant 999999999 : i64
-      %head_shape, %hs, %tail_shape, %ts = scf.for %j = [%z to %n step %one](%p = %shape : i32, %u = %high : i64, %q = %shape : i32, %v = %high : i64) -> (i32, i64, i32, i64) {
+      %h, %hs, %t, %ts = scf.for %j = [%z to %n step %one](%p = %shape : i32, %u = %high : i64, %q = %shape : i32, %v = %high : i64) -> (i32, i64, i32, i64) {
         %jb = index.assume %j [range(%j, 0, 511)] : index
         %idx = index.cast %jb : index to i32
         %size = view.load %sizes[%jb] : view<512xi64> -> i64
@@ -1980,6 +2007,37 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
         %v2 = scf.select %ft, %size, %v : i64
         scf.yield %p2, %u2, %q2, %v2 : i32, i64, i32, i64
       }
+      // On gfx1151, saving only 512 padded rows did not cover a second
+      // forward pass. Compare the actual stage capacities in PLE bytes.
+      %min_rows = scalar.constant 768 : i64
+      %margin = scalar.muli %min_rows, %entry : i64
+      %combined = scalar.addi %hs, %ts : i64
+      %needed = scalar.addi %combined, %margin : i64
+      %saves = scalar.cmpi ule, %needed, %limit : i64
+      // Above 30K reuse the pipeline workspaces even at equal row count.
+      %no_extra = scalar.cmpi ule, %combined, %limit : i64
+      %reuse = scalar.andi %over30, %no_extra : i1
+      %benefit = scalar.ori %saves, %reuse : i1
+      %use_parts = scalar.ori %legacy, %benefit : i1
+      %first = scf.select %use_parts, %h, %shape : i32
+      scf.yield %first, %t, %use_parts : i32, i32, i1
+    } else {
+      // For 24K..30K the existing 30K stage can fit the span directly.
+      %over24 = scalar.cmpi ugt, %len, %k24576 : i64
+      %within = scalar.cmpi ule, %len, %k30720 : i64
+      %in_band = scalar.andi %over24, %within : i1
+      %size30 = scalar.muli %k30720, %record : i64
+      %smaller = scalar.cmpi ugt, %limit, %size30 : i64
+      %can_fit = scalar.andi %has_tail, %smaller : i1
+      %suitable = scalar.andi %in_band, %can_fit : i1
+      %direct = scalar.andi %plain_span, %suitable : i1
+      %tail_id = scalar.subi %tail_tag, %c1 : i32
+      %chosen = scf.select %direct, %tail_id, %shape : i32
+      scf.yield %chosen, %shape, %no : i32, i32, i1
+    }
+    %done = scf.if %split -> (i64) {
+      %edge_at = index.constant 3720 : offset
+      %edge = buffer.view %control_state[%edge_at] : buffer -> view<4xi32>
       %saved_ordinal = view.load %edge[3] : view<4xi32> -> i32
       %saved_ref = func.call @request_buffer(%saved_ordinal) : (i32) -> (ref<@HalBuffer>)
       %saved = ref.borrow %saved_ref : ref<@HalBuffer> -> ptr<@HalBuffer>
@@ -1994,7 +2052,7 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
       ref.release %saved_ref : ref<@HalBuffer>
       scf.yield %_restore : i64
     } else {
-      %ordinary = func.call @run_epoch_part(%yes, %yes, %control_state, %shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+      %ordinary = func.call @run_epoch_part(%yes, %yes, %control_state, %head_shape, %proposes, %verifies, %span_count, %output_count, %epoch_count, %continuation_shape, %continuation_proposes, %first_media_count, %next_media_count, %residual, %metadata, %origins, %state, %tokens, %outputs, %carry, %committed, %results, %draft_cache, %draft_origins, %next_results) : (i1, i1, buffer, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
       scf.yield %ordinary : i64
     }
     scf.yield %done : i64

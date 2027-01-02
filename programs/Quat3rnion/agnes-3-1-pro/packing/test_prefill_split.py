@@ -36,7 +36,14 @@ def split_case(work, n, stop):
         bind("unused", np.array([13]))
         args.append("unused")
 
-    prefix = 2048 if wide else n - n % 4096
+    if wide:
+        prefix = 2048
+    elif 0 < n % 4096 <= 32:
+        prefix = n - n % 4096
+    else:
+        prefix = 30720 if n > 30720 else 1 << (n.bit_length() - 1)
+        if n - prefix < 128:
+            prefix -= 128
     if stop == 0:
         meta[3:5] = prefix
     if stages[stop] in ("edge_tail", "pipe_shift"):
@@ -164,7 +171,10 @@ def main():
     check_hc_scratch(graph)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        cases = [split_case(work, n, stop) for n in (4097, 4098, 8224, 28704, 32768)
+        lengths = (1025, 1151, 1152, 1280, 2049, 2064, 2081, 2337, 3072, 4097, 4098, 4129,
+                   6144, 8224, 8444, 11327, 12288, 12289, 16574, 20736, 24576,
+                   24608, 28704, 30721, 30847, 30848, 32562, 32767, 32768)
+        cases = [split_case(work, n, stop) for n in lengths
                  for stop in range(4 if n == 32768 else 3)]
         # Use just the kernels under test so no runtime services are needed.
         cases += [warm_case(work, sizes) for sizes in (

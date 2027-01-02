@@ -193,6 +193,17 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
     }
     func.call @parameter(%last_st, %c0_i32, %c0_i32, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
     view.store %last_st, %adv_all[511] : i32, view<512xi32>
+    // Ordinary text spans can reuse the pipeline's 30K target and warm
+    // stages. They also need PLE requests in the same existing buffer.
+    %all_ids = buffer.view %state[%req_at] : buffer -> view<512xi32>
+    %all_sizes = buffer.view %state[%req_lengths] : buffer -> view<512xi64>
+    %last_req = func.call @stage(%req_root, %pipe_tag) : (buffer, i64) -> (i32)
+    func.call @config_i64(%last_req, %tok_key, %pipe_rest) : (i32, buffer, i64)
+    func.call @config_i64(%last_req, %sp_key, %c1_i64) : (i32, buffer, i64)
+    func.call @parameter(%last_req, %c0_i32, %c0_i32, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
+    %last_bytes = scalar.muli %pipe_rest, %per_token : i64
+    view.store %last_req, %all_ids[511] : i32, view<512xi32>
+    view.store %last_bytes, %all_sizes[511] : i64, view<512xi64>
   }
   // DFlash2 + 6-gram speculative drafting stages (propose cohorts 1/2/4, verify per shape, warm per shape)
   %drafting = scalar.cmpi ne, %draft_depth, %c0_i32 : i32
