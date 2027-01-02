@@ -5917,7 +5917,7 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
 // Three-stage MALL-resident pipeline replacing sequential O(L) scalar conv1d + recurrent delta at T >= 16:
 //   1. @agnes_gdn_conv1d_norm_prefill (workgroups = 80 x T_t32 x S):
 //      - Token-parallel 4-tap depthwise Conv1d + SiLU + fused Q/K L2-norm -> f16 (qn, kn, vn).
-//      - Updates final 3-row conv_state[3, 10240] f32 on last tile (bit-exact with @agnes_gdn_conv1d_silu).
+//      - The first tile reads and updates the 3-row convolution history for its channels.
 //   2. @agnes_gdn_wy_prep32 (workgroups = 48 x T_t32 x S, 100% parallel across all chunks & heads):
 //      - Computes G[0..31], exp(G[0..31]), beta[0..31], exp(G_end - G[0..31]) -> g_out[T_t32, 48, 128] f32 (1.5 MB).
 //      - Computes KK^T & QK^T via FP16 WMMA, exact FP32 A = (I + M)^{-1} -> a_out & l_out (6.3 MB each, 100% MALL-resident!).
@@ -5926,6 +5926,37 @@ kernel.def target(@agnes_qsa_s4_w32) export("agnes_qsa_cached") @agnes_qsa_cache
 //      - Zero matrix inversion, zero K@K^T, zero Q@K^T, zero inner expf calls!
 
 amdgpu.target<gfx11-generic> @agnes_gdn_pf_w32 {subgroup_size = 32}
+
+// Only the workgroup that consumed the old history can replace it. Other
+// tiles may execute first. For a longer span, read its last three live
+// inputs directly. For a short span, the loop also carries the old rows.
+func.def inline @agnes_gdn_save_history(%arena: buffer, %st: offset, %ch: index, %x_b: buffer, %T: index, %beg: index, %L: index, %complete: i1, %f0: f32, %f1: f32, %f2: f32) {
+  %a, %b, %c = scf.if %complete -> (f32, f32, f32) {
+    scf.yield %f0, %f1, %f2 : f32, f32, f32
+  } else {
+    %end = index.add %beg, %L : index
+    %c1 = index.constant 1 : index
+    %c2 = index.constant 2 : index
+    %c3 = index.constant 3 : index
+    %p3 = index.sub %end, %c3 : index
+    %p2 = index.sub %end, %c2 : index
+    %p1 = index.sub %end, %c1 : index
+    %i3 = index.assume %p3 [lt(%p3, %T)] : index
+    %i2 = index.assume %p2 [lt(%p2, %T)] : index
+    %i1 = index.assume %p1 [lt(%p1, %T)] : index
+    %o0 = index.constant 0 : offset
+    %x = buffer.view %x_b[%o0] : buffer -> view<[%T]x10240xf32>
+    %v0 = view.load %x[%i3, %ch] : view<[%T]x10240xf32> -> f32
+    %v1 = view.load %x[%i2, %ch] : view<[%T]x10240xf32> -> f32
+    %v2 = view.load %x[%i1, %ch] : view<[%T]x10240xf32> -> f32
+    scf.yield %v0, %v1, %v2 : f32, f32, f32
+  }
+  %sv = buffer.view %arena[%st] : buffer -> view<3x10240xf32>
+  view.store %a, %sv[0, %ch] : f32, view<3x10240xf32>
+  view.store %b, %sv[1, %ch] : f32, view<3x10240xf32>
+  view.store %c, %sv[2, %ch] : f32, view<3x10240xf32>
+  func.return
+}
 
 // ---- 2A. Token-parallel Conv1d + SiLU + fused Q/K L2-norm -> f16 outputs ----
 kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv1d_norm_prefill") @agnes_gdn_conv1d_norm_prefill(%T_t32: index, %S: index) {
@@ -6069,10 +6100,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv1d_norm_prefill") @ag
         }
         scf.yield %s1, %s2, %x : f32, f32, f32
       }
-      scf.if %is_last_tile {
-        view.store %f0, %sv[0, %ch] : f32, view<3x10240xf32>
-        view.store %f1, %sv[1, %ch] : f32, view<3x10240xf32>
-        view.store %f2, %sv[2, %ch] : f32, view<3x10240xf32>
+      scf.if %is_t0 {
+        func.call @agnes_gdn_save_history(%arena, %st_off, %ch, %x_b, %T, %beg, %L, %is_last_tile, %f0, %f1, %f2) : (buffer, offset, index, buffer, index, index, index, i1, f32, f32, f32)
       }
     }
   }
@@ -6985,27 +7014,8 @@ kernel.def target(@agnes_gdn_pf_w32) export("agnes_gdn_conv_boundary") @agnes_gd
         }
         scf.yield %s1, %s2, %x : f32, f32, f32
       }
-      scf.if %full {
-        scf.if %is_t0 {
-          %p3 = index.sub %T, %c3 : index
-          %p2t = index.sub %T, %c2 : index
-          %p1t = index.sub %T, %c1 : index
-          %p3b = index.assume %p3 [lt(%p3, %T)] : index
-          %p2b = index.assume %p2t [lt(%p2t, %T)] : index
-          %p1b = index.assume %p1t [lt(%p1t, %T)] : index
-          %tail0 = view.load %xv[%p3b, %ch] : view<[%T]x10240xf32> -> f32
-          %tail1 = view.load %xv[%p2b, %ch] : view<[%T]x10240xf32> -> f32
-          %tail2 = view.load %xv[%p1b, %ch] : view<[%T]x10240xf32> -> f32
-          view.store %tail0, %sv[0, %ch] : f32, view<3x10240xf32>
-          view.store %tail1, %sv[1, %ch] : f32, view<3x10240xf32>
-          view.store %tail2, %sv[2, %ch] : f32, view<3x10240xf32>
-        }
-      } else {
-      scf.if %is_last_tile {
-        view.store %f0, %sv[0, %ch] : f32, view<3x10240xf32>
-        view.store %f1, %sv[1, %ch] : f32, view<3x10240xf32>
-        view.store %f2, %sv[2, %ch] : f32, view<3x10240xf32>
-      }
+      scf.if %is_t0 {
+        func.call @agnes_gdn_save_history(%arena, %st_off, %ch, %x_b, %T, %beg, %L, %is_last_tile, %f0, %f1, %f2) : (buffer, offset, index, buffer, index, index, index, i1, f32, f32, f32)
       }
     }
   }
